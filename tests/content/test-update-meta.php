@@ -26,7 +26,11 @@ function wp_insert_post(array $fields, bool $err = false) {
     $GLOBALS['posts'][$id] = $p;
     return $id;
 }
-function update_post_meta(int $id, string $k, $v) { $GLOBALS['meta'][$id][$k] = $v; return true; }
+// Jak WordPress po odczycie z bazy: skalary wracają jako tekst (true jako "1", false i null jako ""), tablice po unserialize.
+function update_post_meta(int $id, string $k, $v) {
+    $GLOBALS['meta'][$id][$k] = (is_array($v) || is_object($v)) ? unserialize(serialize($v)) : ($v === true ? '1' : (string) $v);
+    return true;
+}
 function delete_post_meta(int $id, string $k) { unset($GLOBALS['meta'][$id][$k]); return true; }
 function get_post_meta(int $id, string $k = '', bool $single = false) {
     if ($k === '') { return $GLOBALS['meta'][$id] ?? array(); }
@@ -109,6 +113,26 @@ $mc = array('meta_key' => '_dxsm_seo_title', 'value' => 'Przez content.meta');
 $m->snapshotWithChange($t, $mc);
 $m->apply($t, $mc);
 assert($m->verify($t, $mc) === true);
+
+// 11. Ścisła weryfikacja (uwagi do PR #2).
+$GLOBALS['meta'][10]['_num'] = '01';
+assert($u->verify($t, array('meta' => array('_num' => '1'))) === false, '"01" to nie "1"');
+assert($m->verify($t, array('meta_key' => '_num', 'value' => '1')) === false, 'content.meta: "01" to nie "1"');
+unset($GLOBALS['meta'][10]['_brak']);
+assert($u->verify($t, array('meta' => array('_brak' => ''))) === false, 'brak klucza to nie zapisany pusty tekst');
+assert($m->verify($t, array('meta_key' => '_brak', 'value' => '')) === false, 'content.meta: brak klucza');
+// Pusty tekst faktycznie zapisany przechodzi.
+$u->apply($t, array('meta' => array('_pusty' => '')));
+assert($u->verify($t, array('meta' => array('_pusty' => ''))) === true);
+// Typy, które WordPress zwraca z bazy: liczba i bool jako tekst, tablica bez zmian.
+$typy = array('meta' => array('_int' => 1, '_true' => true, '_false' => false, '_float' => 1.5, '_arr' => array('a' => 1, 'b' => array('x'))));
+$u->apply($t, $typy);
+assert($GLOBALS['meta'][10]['_int'] === '1' && $GLOBALS['meta'][10]['_true'] === '1' && $GLOBALS['meta'][10]['_false'] === '');
+assert($u->verify($t, $typy) === true);
+assert($u->verify($t, array('meta' => array('_arr' => array('a' => '1', 'b' => array('x'))))) === false, 'tablica: 1 to nie "1"');
+assert($u->verify($t, array('meta' => array('_int' => '1'))) === true);
+assert($u->verify($t, array('meta' => array('_int' => array(1)))) === false, 'tekst to nie tablica');
+assert($u->verify($t, array('meta' => array('_arr' => 'a'))) === false, 'tablica to nie tekst');
 
 echo "OK\n";
 }

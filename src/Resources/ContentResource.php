@@ -190,7 +190,7 @@ final class ContentResource
             if (! empty($change['delete'])) {
                 return ! metadata_exists('post', $postId, $key);
             }
-            return get_post_meta($postId, $key, true) == ($change['value'] ?? null);
+            return $this->storedMetaMatches($postId, $key, $change['value'] ?? null);
         }
         if ($this->mode === 'replace') {
             $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
@@ -393,11 +393,46 @@ final class ContentResource
                 if (metadata_exists('post', $postId, (string) $key)) {
                     return false;
                 }
-            } elseif (get_post_meta($postId, (string) $key, true) != $value) {
+            } elseif (! $this->storedMetaMatches($postId, (string) $key, $value)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Ścisłe porównanie z tym, co WordPress oddaje z bazy: klucz musi istnieć, a wartość
+     * po zapisie (skalary jako tekst, tablice i obiekty po serializacji) musi być identyczna.
+     * Luźne == uznawało "01" za "1", a brak klucza za zapisany pusty tekst.
+     *
+     * @param mixed $expected
+     */
+    private function storedMetaMatches(int $postId, string $key, $expected): bool
+    {
+        if (! metadata_exists('post', $postId, $key)) {
+            return false;
+        }
+        $stored = get_post_meta($postId, $key, true);
+        if (is_array($expected) || is_object($expected)) {
+            return (is_array($stored) || is_object($stored)) && serialize($stored) === serialize($expected);
+        }
+        return is_string($stored) && $stored === self::scalarAsStored($expected);
+    }
+
+    /**
+     * Postać tekstowa skalara po zapisie w postmeta i odczycie z bazy.
+     *
+     * @param mixed $value
+     */
+    private static function scalarAsStored($value): string
+    {
+        if ($value === null || $value === false) {
+            return '';
+        }
+        if ($value === true) {
+            return '1';
+        }
+        return (string) $value;
     }
 
     private function applyExactReplacement(int $postId, array $change): void
