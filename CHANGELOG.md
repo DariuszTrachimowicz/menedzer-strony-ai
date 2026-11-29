@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.4, 29 listopada 2026
+
+- ContentResource, `content.update` i `content.create`: pole `meta` (`{klucz: wartość}`, wartość `null` usuwa klucz, najwyżej 50 kluczy, nazwy `^[A-Za-z0-9_-]{1,191}$`) jest zapisywane przez `update_post_meta` i sprawdzane w `verify`. Wcześniej `allowedPostFields` je odrzucało, zapis nie następował, a `verify` sprawdzało tylko pola wpisu i zwracało `verified`. Uprawnienia jak w `content.meta`; cofnięcie z kopii obejmuje meta jak dotąd.
+- Nieznane pola w `change` dla `content.update` i `content.create` (np. `tags_input`, `seo_title`, `meta_input`) dają `asm_unsupported_field` już przy podglądzie. Pusta zmiana `content.update` daje `asm_empty_change`. Samo `meta` nie wywołuje `wp_update_post`.
+- Weryfikacja meta (`content.update`, `content.create` i `content.meta`) jest ścisła: klucz musi istnieć, a wartość musi być identyczna z tym, co WordPress oddaje z bazy (skalary jako tekst, `true` jako "1", `false` jako "", tablice i obiekty po serializacji). Luźne `==` uznawało zapisane "01" za żądane "1" i brak klucza za zapisany pusty tekst.
+- Test: tests/content/test-update-meta.php.
+
 ## 2.9.3, 28 listopada 2026
 
 - ContentResource: fraza kluczowa SEO nie jest już ukrywana jako sekret. Reguła redakcji meta łapała „key” w `_dxsm_seo_keyphrase` (także `rank_math_focus_keyword`, `_yoast_wpseo_focuskeywords`). Wyjątek obejmuje tylko te dokładne nazwy; reszta reguły bez zmian.

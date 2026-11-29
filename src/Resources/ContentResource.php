@@ -20,6 +20,9 @@ final class ContentResource
 
     private const LIST_META_LIMIT = 20;
 
+    /** Najwięcej kluczy meta w jednej operacji content.create albo content.update. */
+    private const CHANGE_META_LIMIT = 50;
+
     private string $mode;
 
     public function __construct(string $mode = 'update')
@@ -98,11 +101,27 @@ final class ContentResource
         return $snapshot;
     }
 
+    /**
+     * Podgląd i wykonanie: create i update nie przyjmują pól, których nie zapiszą.
+     * Wcześniej pole meta w content.update znikało bez błędu, a weryfikacja zwracała verified.
+     */
+    public function snapshotWithChange(array $target, array $change): array
+    {
+        if ($this->mode === 'create' || $this->mode === 'update') {
+            $this->assertSupportedChange($change);
+        }
+        return $this->snapshot($target);
+    }
+
     public function apply(array $target, array $change)
     {
+        if ($this->mode === 'create' || $this->mode === 'update') {
+            $this->assertSupportedChange($change);
+        }
         if ($this->mode === 'create') {
             $result = wp_insert_post(wp_slash($this->allowedPostFields($change)), true);
             $this->assertWordPressResult($result, 'asm_content_create_failed');
+            $this->applyChangeMeta((int) $result, $change);
             return array('target' => array('id' => (int) $result));
         }
 
@@ -134,9 +153,14 @@ final class ContentResource
         }
 
         $fields = $this->allowedPostFields($change);
-        $fields['ID'] = $postId;
-        $result = wp_update_post(wp_slash($fields), true);
-        $this->assertWordPressResult($result, 'asm_content_update_failed');
+        if ($fields) {
+            $fields['ID'] = $postId;
+            $result = wp_update_post(wp_slash($fields), true);
+            $this->assertWordPressResult($result, 'asm_content_update_failed');
+        } elseif (! get_post($postId)) {
+            throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono wpisu.');
+        }
+        $this->applyChangeMeta($postId, $change);
         return null;
     }
 
@@ -156,7 +180,7 @@ final class ContentResource
                     return false;
                 }
             }
-            return true;
+            return $this->changeMetaMatches((int) $post->ID, $change);
         }
         if (! $post) {
             return false;
@@ -166,7 +190,7 @@ final class ContentResource
             if (! empty($change['delete'])) {
                 return ! metadata_exists('post', $postId, $key);
             }
-            return get_post_meta($postId, $key, true) == ($change['value'] ?? null);
+            return $this->storedMetaMatches($postId, $key, $change['value'] ?? null);
         }
         if ($this->mode === 'replace') {
             $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
@@ -180,7 +204,7 @@ final class ContentResource
                 return false;
             }
         }
-        return true;
+        return $this->changeMetaMatches($postId, $change);
     }
 
     public function rollback(array $target, array $snapshot): void
@@ -298,12 +322,117 @@ final class ContentResource
     /** @return array<string,mixed> */
     private function allowedPostFields(array $change): array
     {
-        $allowed = array(
+        return array_intersect_key($change, array_flip($this->postFieldNames()));
+    }
+
+    /**
+     * Pola create i update: pola wpisu oraz meta {klucz: wartość}; wartość null usuwa klucz.
+     * Nieznane pole to błąd, nie ciche pominięcie.
+     */
+    private function assertSupportedChange(array $change): void
+    {
+        $allowed = array_merge($this->postFieldNames(), array('meta'));
+        $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $allowed));
+        if ($unknown) {
+            throw new OperationFailure(
+                'asm_unsupported_field',
+                'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Metadane podaj w polu meta jako {klucz: wartość} albo przez content.meta.'
+            );
+        }
+        if (! array_key_exists('meta', $change)) {
+            if ($this->mode === 'update' && ! $this->allowedPostFields($change)) {
+                throw new OperationFailure('asm_empty_change', 'Zmiana nie zawiera żadnego pola do zapisu.');
+            }
+            return;
+        }
+        $meta = $change['meta'];
+        if (! is_array($meta) || $meta === array() || array_is_list($meta)) {
+            throw new OperationFailure('asm_invalid_meta', 'Pole meta musi być niepustym obiektem {klucz: wartość}.');
+        }
+        if (count($meta) > self::CHANGE_META_LIMIT) {
+            throw new OperationFailure('asm_invalid_meta', 'Najwyżej ' . self::CHANGE_META_LIMIT . ' kluczy meta w jednej operacji.');
+        }
+        foreach (array_keys($meta) as $key) {
+            if (preg_match('/^[A-Za-z0-9_\-]{1,191}$/', (string) $key) !== 1) {
+                throw new OperationFailure('asm_invalid_meta_key', 'Nieprawidłowy klucz metadanych: ' . (string) $key . '.');
+            }
+        }
+    }
+
+    /** @return array<int,string> */
+    private function postFieldNames(): array
+    {
+        return array(
             'post_type', 'post_status', 'post_title', 'post_content', 'post_excerpt',
             'post_name', 'post_author', 'post_parent', 'menu_order', 'comment_status',
             'ping_status', 'post_date', 'post_date_gmt',
         );
-        return array_intersect_key($change, array_flip($allowed));
+    }
+
+    private function applyChangeMeta(int $postId, array $change): void
+    {
+        if (! isset($change['meta']) || ! is_array($change['meta'])) {
+            return;
+        }
+        foreach ($change['meta'] as $key => $value) {
+            if ($value === null) {
+                delete_post_meta($postId, (string) $key);
+            } else {
+                update_post_meta($postId, (string) $key, wp_slash($value));
+            }
+        }
+    }
+
+    private function changeMetaMatches(int $postId, array $change): bool
+    {
+        if (! isset($change['meta']) || ! is_array($change['meta'])) {
+            return true;
+        }
+        foreach ($change['meta'] as $key => $value) {
+            if ($value === null) {
+                if (metadata_exists('post', $postId, (string) $key)) {
+                    return false;
+                }
+            } elseif (! $this->storedMetaMatches($postId, (string) $key, $value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Ścisłe porównanie z tym, co WordPress oddaje z bazy: klucz musi istnieć, a wartość
+     * po zapisie (skalary jako tekst, tablice i obiekty po serializacji) musi być identyczna.
+     * Luźne == uznawało "01" za "1", a brak klucza za zapisany pusty tekst.
+     *
+     * @param mixed $expected
+     */
+    private function storedMetaMatches(int $postId, string $key, $expected): bool
+    {
+        if (! metadata_exists('post', $postId, $key)) {
+            return false;
+        }
+        $stored = get_post_meta($postId, $key, true);
+        if (is_array($expected) || is_object($expected)) {
+            return (is_array($stored) || is_object($stored)) && serialize($stored) === serialize($expected);
+        }
+        return is_string($stored) && $stored === self::scalarAsStored($expected);
+    }
+
+    /**
+     * Postać tekstowa skalara po zapisie w postmeta i odczycie z bazy.
+     *
+     * @param mixed $value
+     */
+    private static function scalarAsStored($value): string
+    {
+        if ($value === null || $value === false) {
+            return '';
+        }
+        if ($value === true) {
+            return '1';
+        }
+        return (string) $value;
     }
 
     private function applyExactReplacement(int $postId, array $change): void
