@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.5, 12 grudnia 2026
+
+- ContentResource, `content.update`: zmiana `post_date` albo `post_date_gmt` idzie do `wp_update_post` z `edit_date`. Bez tego WordPress kasował datę szkicu, więc szkic planowany na przyszłość (`post_status` `future` albo `publish` z datą) publikował się od razu, a operacja kończyła się `asm_verification_failed`. Samo `post_date` uzupełnia `post_date_gmt` przez `get_gmt_from_date`.
+- Weryfikacja `post_status` w `content.create` i `content.update` (także w połączeniach z zakresem szkiców i publikowania) przyjmuje zamianę `publish` na `future` i odwrotnie, bo WordPress sam ustala ten stan na podstawie daty.
+- `content.create` i `content.update`: nowe pole `terms` w postaci `{taksonomia: [identyfikator albo nazwa]}`, np. `{"category": ["Poradniki"], "post_tag": [12, "wełna"]}`. Lista zastępuje przypisania w tej taksonomii, pusta lista je zdejmuje, najwyżej 100 pozycji. Nazwa bez terminu tworzy go (uprawnienie `manage_terms`), nieistniejący identyfikator daje `asm_term_missing` przed zapisem wpisu, taksonomia spoza typu wpisu daje `asm_term_forbidden`. Przypisania są sprawdzane w `verify`, a cofnięcie przywraca je z kopii; terminy utworzone po nazwie zostają. Pole działa w połączeniach z pełnym zarządzaniem.
+- MediaResource: nowa akcja `media.crop` z polami `size`, `x`, `y`, `width`, `height` (piksele głównego pliku). Kadruje jeden wariant obrazu, np. `thumbnail`, z wybranego wycinka. Wymiary i nazwa pliku wariantu zostają, więc adresy w treści się nie zmieniają, a pozostałe warianty są nietknięte. Wycinek musi mieścić się w obrazie (`asm_media_crop_invalid`) i mieć proporcje wariantu (`asm_media_crop_ratio`). Kopii wariantu w innym formacie (WebP, AVIF z wtyczek optymalizujących) akcja nie odświeża.
+- UserResource, `user.create`: `verify` porównuje e-mail, adres strony, nazwę wyświetlaną i rolę z żądaniem. Wcześniej wystarczało, że konto istnieje.
+- NativeBridge: błąd `asm_mcp_invalid` podaje przyczynę w trzech najczęstszych przypadkach: nieznane albo brakujące argumenty narzędzia, zbędne pola w `target` przy tworzeniu, `target.type` niezgodny z akcją.
+- Test: tests/integration/schedule-and-terms.php (lokalny WordPress, `wp eval-file`).
+
 ## 2.9.4, 29 listopada 2026
 
 - ContentResource, `content.update` i `content.create`: pole `meta` (`{klucz: wartość}`, wartość `null` usuwa klucz, najwyżej 50 kluczy, nazwy `^[A-Za-z0-9_-]{1,191}$`) jest zapisywane przez `update_post_meta` i sprawdzane w `verify`. Wcześniej `allowedPostFields` je odrzucało, zapis nie następował, a `verify` sprawdzało tylko pola wpisu i zwracało `verified`. Uprawnienia jak w `content.meta`; cofnięcie z kopii obejmuje meta jak dotąd.

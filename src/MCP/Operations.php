@@ -190,7 +190,7 @@ final class Operations {
                 $post=get_post($actual);
                 if (!$post || ($expectedContent!==null && $post->{$plan['change']['field']}!==$expectedContent)) { $status='unknown'; }
                 if ($r['action']!=='content.replace') {
-                    foreach ($plan['change'] as $field=>$value) { if (!$post || (string)$post->{$field}!==$value) { $status='unknown'; } }
+                    foreach ($plan['change'] as $field=>$value) { if (!$post || !\ASM\Resources\ContentResource::fieldMatches($post,$field,$value)) { $status='unknown'; } }
                 }
             }
             if ($rollback && $status==='rolled_back' && !hash_equals($r['before_fp'],self::fingerprint((int)$r['target_id']))) { $status='rollback_failed'; }

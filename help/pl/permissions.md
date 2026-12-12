@@ -21,6 +21,8 @@ Kolejność: wp_inventory / wp_capabilities, wp_resource_list / wp_resource_get 
 
 wp_media_stage przyjmuje publiczny adres HTTPS. Natywny RemoteFetcher odrzuca sieci prywatne. Zwrócony token przekaż jako change.staging_token do media.create lub media.replace w tym samym połączeniu. Token w mapowaniu jest przechowywany wyłącznie jako hash. Plan i snapshot są w szyfrowanym magazynie natywnego ASM; odpowiedzi operacji zawierają tylko metadane.
 
+Kategorie i tagi wpisu podaj w content.create albo content.update w polu terms, np. {"category": ["Poradniki"], "post_tag": [12, "wełna"]}. Jedną miniaturkę obrazu kadruje media.crop (size, x, y, width, height w pikselach głównego pliku); dostępne warianty pokazuje wp_resource_get dla media.
+
 Automatyczne cofnięcie full jest dostępne dla content.create/update/replace/meta, option.update/replace_secret/delete i file.create/write/patch po stanie verified. Serwer porównuje hash rzeczywistego stanu po wykonaniu pod blokadą ASM. Późniejsza zmiana oznacza asm_conflict. Pozostałe akcje zwracają asm_rollback_unavailable; ich wykonanie nadal jest dostępne. Nie cofamy automatycznie efektów cron.run, core ani cache. Blokada ASM nie szereguje ręcznych zmian filesystem, SQL ani edytora WP; nie zapewnia globalnej atomowości.
 
 Gdy klient OAuth pomija scope, ekran zgody pokazuje zakresy dozwolone rejestracją klienta i uprawnieniami konta, także full. Jawny publicread nie może być rozszerzony. Pełny zakres i Bezterminowo wybiera się jawnie na ekranie zgody. Moduł nie nadaje globalnie asm_full_control i nie usuwa starych połączeń.

@@ -113,6 +113,11 @@ final class MediaResource
             return;
         }
 
+        if ($this->mode === 'crop') {
+            $this->cropSize($attachmentId, $change);
+            return null;
+        }
+
         $resolved = $this->staging->resolve((string) ($change['staging_token'] ?? ''));
         if ($resolved instanceof \WP_Error) {
             throw new OperationFailure($resolved->get_error_code(), $resolved->get_error_message());
@@ -153,6 +158,11 @@ final class MediaResource
         if ($this->mode === 'update') {
             $post = get_post($attachmentId);
             return $post !== null;
+        }
+        if ($this->mode === 'crop') {
+            [$path, $variant] = $this->sizeVariant($attachmentId, (string) ($change['size'] ?? ''));
+            $dimensions = is_file($path) ? getimagesize($path) : false;
+            return is_array($dimensions) && $dimensions[0] === (int) $variant['width'] && $dimensions[1] === (int) $variant['height'];
         }
         $resolved = $this->staging->resolve((string) ($change['staging_token'] ?? ''));
         $file = get_attached_file($attachmentId, true);
@@ -251,6 +261,64 @@ final class MediaResource
         }
         return (string) get_attached_file($attachmentId, true) === (string) ($snapshot['attached_file'] ?? '')
             && (string) $post->post_modified_gmt === (string) ($snapshot['post']['post_modified_gmt'] ?? '');
+    }
+
+    /** @return array{0:string,1:array<string,mixed>} Ścieżka pliku wariantu i jego wpis w metadanych. */
+    private function sizeVariant(int $attachmentId, string $size): array
+    {
+        $metadata = wp_get_attachment_metadata($attachmentId);
+        $main = get_attached_file($attachmentId, true);
+        $sizes = is_array($metadata) ? (array) ($metadata['sizes'] ?? array()) : array();
+        if (! is_string($main) || ! is_file($main) || ! isset($sizes[$size]['file'], $sizes[$size]['width'], $sizes[$size]['height'])) {
+            throw new OperationFailure('asm_media_size_missing', 'Załącznik nie ma takiego wariantu. Dostępne: ' . implode(', ', array_keys($sizes)) . '.');
+        }
+        return array(dirname($main) . '/' . basename((string) $sizes[$size]['file']), $sizes[$size] + array('source' => $main, 'source_width' => (int) ($metadata['width'] ?? 0), 'source_height' => (int) ($metadata['height'] ?? 0)));
+    }
+
+    /**
+     * Kadruje jeden wariant (np. thumbnail) z wycinka głównego pliku. Wymiary i nazwa pliku wariantu
+     * zostają, więc adresy w treści się nie zmieniają. Pozostałe warianty są nietknięte.
+     * shortcut: kopie wariantu w innym formacie (WebP, AVIF z wtyczek optymalizujących) nie są odświeżane; dodać, gdy strona je serwuje.
+     */
+    private function cropSize(int $attachmentId, array $change): void
+    {
+        $fields = array('size', 'x', 'y', 'width', 'height');
+        $valid = ! array_diff(array_keys($change), $fields) && is_string($change['size'] ?? null);
+        foreach (array('x', 'y', 'width', 'height') as $field) {
+            $valid = $valid && is_int($change[$field] ?? null) && $change[$field] >= 0;
+        }
+        if (! $valid) {
+            throw new OperationFailure('asm_media_crop_invalid', 'Podaj size oraz liczby całkowite x, y, width, height w pikselach głównego pliku.');
+        }
+        [$path, $variant] = $this->sizeVariant($attachmentId, $change['size']);
+        $width = $change['width'];
+        $height = $change['height'];
+        if ($width < 1 || $height < 1 || $change['x'] + $width > $variant['source_width'] || $change['y'] + $height > $variant['source_height']) {
+            throw new OperationFailure('asm_media_crop_invalid', 'Wycinek musi mieścić się w obrazie ' . $variant['source_width'] . ' x ' . $variant['source_height'] . ' px.');
+        }
+        // Inne proporcje wycinka rozciągnęłyby obraz, bo wymiary wariantu zostają.
+        if (abs($width * (int) $variant['height'] - $height * (int) $variant['width']) > 0.02 * $width * (int) $variant['height']) {
+            throw new OperationFailure('asm_media_crop_ratio', 'Wycinek musi mieć proporcje wariantu: ' . (int) $variant['width'] . ' x ' . (int) $variant['height'] . '.');
+        }
+        $editor = wp_get_image_editor($variant['source']);
+        $result = is_wp_error($editor) ? $editor : $editor->crop($change['x'], $change['y'], $width, $height, (int) $variant['width'], (int) $variant['height']);
+        if (! is_wp_error($result)) {
+            $temporary = dirname($path) . '/.asm-crop-' . bin2hex(random_bytes(6)) . '-' . basename($path);
+            $result = $editor->save($temporary, (string) ($variant['mime-type'] ?? '') ?: null);
+            if (! is_wp_error($result)) {
+                $saved = (string) ($result['path'] ?? '');
+                // Filtr formatu wyjściowego może zmienić rozszerzenie: wtedy nazwa wariantu by się nie zgadzała.
+                if (pathinfo($saved, PATHINFO_EXTENSION) !== pathinfo($path, PATHINFO_EXTENSION) || ! rename($saved, $path)) {
+                    @unlink($saved);
+                    throw new OperationFailure('asm_media_crop_failed', 'Nie udało się zapisać wariantu w jego formacie.');
+                }
+                $metadata = wp_get_attachment_metadata($attachmentId);
+                $metadata['sizes'][$change['size']]['filesize'] = (int) filesize($path);
+                wp_update_attachment_metadata($attachmentId, $metadata);
+                return;
+            }
+        }
+        throw new OperationFailure('asm_media_crop_failed', $result->get_error_message());
     }
 
     private function replaceFile(int $attachmentId, array $resolved, array $snapshot): void

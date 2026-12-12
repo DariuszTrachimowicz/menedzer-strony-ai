@@ -18,7 +18,7 @@ final class NativeBridge {
         'user.create'=>'users.write','user.update'=>'users.write','user.change_password'=>'users.write','user.delete'=>'users.delete',
         'comment.update'=>'comments.write','comment.delete'=>'comments.write',
         'cron.schedule'=>'cron.write','cron.run'=>'cron.write','cron.delete'=>'cron.write','cache.purge'=>'cache.purge','core.update'=>'core.update','popup.update'=>'popup.write',
-        'media.create'=>'media.write','media.update'=>'media.write','media.replace'=>'media.write','media.delete'=>'media.delete',
+        'media.create'=>'media.write','media.update'=>'media.write','media.replace'=>'media.write','media.crop'=>'media.write','media.delete'=>'media.delete',
         'file.create'=>'file.write','file.write'=>'file.write','file.patch'=>'file.write','file.move'=>'file.write','file.delete'=>'file.delete','database.execute'=>'database.execute',
         'plugin.install'=>'plugins.install','plugin.update'=>'plugins.update','plugin.activate'=>'plugins.activate','plugin.deactivate'=>'plugins.activate','plugin.delete'=>'plugins.delete',
         'theme.install'=>'themes.install','theme.update'=>'themes.update','theme.activate'=>'themes.activate','theme.delete'=>'themes.delete'
@@ -48,7 +48,9 @@ final class NativeBridge {
         $fresh=Connections::recheck($c); if(is_wp_error($fresh)) { return $fresh; }
         if($fresh['scope']!=='full' || !self::$engine) { return Policy::error(); }
         $schema=null; foreach(self::schemas() as $candidate) { if($candidate['name']===$name) { $schema=$candidate['inputSchema']; break; } }
-        if(!$schema || !Policy::closed($a,array_keys((array)$schema['properties']),$schema['required'])) { return Policy::error('invalid',400); }
+        if(!$schema) { return Policy::error('invalid',400); }
+        $known=array_keys((array)$schema['properties']);
+        if(!Policy::closed($a,$known,$schema['required'])) { return Policy::error('invalid',400,'Nieznane argumenty: '.(implode(', ',array_diff(array_keys($a),$known))?:'brak').'. Brakujące: '.(implode(', ',array_diff($schema['required'],array_keys($a)))?:'brak').'.'); }
         $lock=Connections::lockName($c['id']);
         $got=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$lock));
         if($wpdb->last_error || (string)$got!=='1') { return Policy::error('busy',409); }
@@ -82,11 +84,11 @@ final class NativeBridge {
             }
             if($name==='wp_operation_preview') {
                 if(!is_string($a['action']) || !is_array($a['target']) || !is_array($a['change']) || !is_array($a['expected']) || (isset($a['verification']) && !is_array($a['verification'])) || !Policy::closed($a['target'],['type','id','path','menu_id','hook','timestamp','args']) || !is_string($a['target']['type']??null) || !in_array($a['target']['type'],self::TYPES,true)) { return Policy::error('invalid',400); }
-                if(in_array($a['action'],['content.create','media.create','user.create','menu.create'],true) && array_keys($a['target'])!==['type']) { return Policy::error('invalid',400); }
+                if(in_array($a['action'],['content.create','media.create','user.create','menu.create'],true) && array_keys($a['target'])!==['type']) { return Policy::error('invalid',400,'Przy tworzeniu target zawiera tylko pole type.'); }
                 foreach(['id','path','hook'] as $field) { if(isset($a['target'][$field]) && !is_string($a['target'][$field]) && !is_int($a['target'][$field])) { return Policy::error('invalid',400); } }
                 $prefix=strtok($a['action'],'.');
                 $types=['content'=>'posts','elementor'=>'posts','option'=>'options','user'=>'users','comment'=>'comments','menu'=>'menus','file'=>'files','plugin'=>'plugins','theme'=>'themes','media'=>'media','cron'=>'cron','core'=>'core','database'=>'database','cache'=>'cache','popup'=>'popup'];
-                if(($types[$prefix]??null)!==$a['target']['type']) { return Policy::error('invalid',400); }
+                if(($types[$prefix]??null)!==$a['target']['type']) { return Policy::error('invalid',400,'Akcja '.$a['action'].' wymaga target.type = '.($types[$prefix]??'(nieznana akcja)').'.'); }
                 if($prefix==='file') {
                     $resolved=(new \ASM\Filesystem\PathPolicy([ABSPATH]))->resolve((string)($a['target']['path']??$a['target']['id']??''),false);
                     if(is_wp_error($resolved)) { return $resolved; }
