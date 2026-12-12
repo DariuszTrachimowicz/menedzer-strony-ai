@@ -198,10 +198,6 @@ final class UserResource
 
     public function verify(array $target, array $change): ?bool
     {
-        if ($this->mode === 'create') {
-            $user = get_userdata((int) ($target['id'] ?? 0));
-            return $user !== false;
-        }
         $user = get_userdata((int) ($target['id'] ?? 0));
         if ($this->mode === 'delete') {
             return $user === false;

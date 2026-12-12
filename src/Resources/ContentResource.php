@@ -119,9 +119,12 @@ final class ContentResource
             $this->assertSupportedChange($change);
         }
         if ($this->mode === 'create') {
+            // Terminy sprawdzone przed zapisem: błędny identyfikator nie zostawia wpisu bez śladu w operacji.
+            $terms = $this->resolveTerms((string) ($change['post_type'] ?? 'post'), $change, true);
             $result = wp_insert_post(wp_slash($this->allowedPostFields($change)), true);
             $this->assertWordPressResult($result, 'asm_content_create_failed');
             $this->applyChangeMeta((int) $result, $change);
+            $this->assignTerms((int) $result, $terms);
             return array('target' => array('id' => (int) $result));
         }
 
@@ -152,8 +155,16 @@ final class ContentResource
             return;
         }
 
+        $terms = array_key_exists('terms', $change) ? $this->resolveTerms((string) get_post_type($postId), $change, true) : array();
         $fields = $this->allowedPostFields($change);
         if ($fields) {
+            if (isset($fields['post_date']) && ! isset($fields['post_date_gmt'])) {
+                $fields['post_date_gmt'] = get_gmt_from_date((string) $fields['post_date']);
+            }
+            // Bez edit_date WordPress kasuje datę szkicu: zaplanowany wpis publikował się od razu.
+            if (isset($fields['post_date']) || isset($fields['post_date_gmt'])) {
+                $fields['edit_date'] = true;
+            }
             $fields['ID'] = $postId;
             $result = wp_update_post(wp_slash($fields), true);
             $this->assertWordPressResult($result, 'asm_content_update_failed');
@@ -161,7 +172,23 @@ final class ContentResource
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono wpisu.');
         }
         $this->applyChangeMeta($postId, $change);
+        $this->assignTerms($postId, $terms);
         return null;
+    }
+
+    /**
+     * WordPress sam zamienia publish na future przy dacie w przyszłości (i odwrotnie po jej upływie).
+     *
+     * @param mixed $value
+     */
+    public static function fieldMatches(object $post, string $key, $value): bool
+    {
+        if ((string) $post->{$key} === (string) $value) {
+            return true;
+        }
+        $scheduling = array('publish', 'future');
+        return $key === 'post_status' && in_array((string) $value, $scheduling, true)
+            && in_array((string) $post->post_status, $scheduling, true);
     }
 
     public function verify(array $target, array $change): ?bool
@@ -176,11 +203,11 @@ final class ContentResource
                 return false;
             }
             foreach ($this->allowedPostFields($change) as $key => $value) {
-                if ((string) $post->{$key} !== (string) $value) {
+                if (! self::fieldMatches($post, $key, $value)) {
                     return false;
                 }
             }
-            return $this->changeMetaMatches((int) $post->ID, $change);
+            return $this->changeMetaMatches((int) $post->ID, $change) && $this->changeTermsMatch($post, $change);
         }
         if (! $post) {
             return false;
@@ -200,11 +227,11 @@ final class ContentResource
         }
 
         foreach ($this->allowedPostFields($change) as $key => $value) {
-            if ((string) $post->{$key} !== (string) $value) {
+            if (! self::fieldMatches($post, $key, $value)) {
                 return false;
             }
         }
-        return $this->changeMetaMatches($postId, $change);
+        return $this->changeMetaMatches($postId, $change) && $this->changeTermsMatch($post, $change);
     }
 
     public function rollback(array $target, array $snapshot): void
@@ -326,21 +353,22 @@ final class ContentResource
     }
 
     /**
-     * Pola create i update: pola wpisu oraz meta {klucz: wartość}; wartość null usuwa klucz.
-     * Nieznane pole to błąd, nie ciche pominięcie.
+     * Pola create i update: pola wpisu, meta {klucz: wartość} (null usuwa klucz)
+     * oraz terms {taksonomia: [identyfikator albo nazwa]}. Nieznane pole to błąd, nie ciche pominięcie.
      */
     private function assertSupportedChange(array $change): void
     {
-        $allowed = array_merge($this->postFieldNames(), array('meta'));
+        $allowed = array_merge($this->postFieldNames(), array('meta', 'terms'));
         $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $allowed));
         if ($unknown) {
             throw new OperationFailure(
                 'asm_unsupported_field',
-                'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Metadane podaj w polu meta jako {klucz: wartość} albo przez content.meta.'
+                'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Metadane podaj w polu meta jako {klucz: wartość}, kategorie i tagi w polu terms jako {category: [...], post_tag: [...]}.'
             );
         }
+        $this->requestedTerms($change);
         if (! array_key_exists('meta', $change)) {
-            if ($this->mode === 'update' && ! $this->allowedPostFields($change)) {
+            if ($this->mode === 'update' && ! $this->allowedPostFields($change) && ! array_key_exists('terms', $change)) {
                 throw new OperationFailure('asm_empty_change', 'Zmiana nie zawiera żadnego pola do zapisu.');
             }
             return;
@@ -381,6 +409,99 @@ final class ContentResource
                 update_post_meta($postId, (string) $key, wp_slash($value));
             }
         }
+    }
+
+    /**
+     * Pole terms: {taksonomia: [identyfikator albo nazwa]}. Lista zastępuje przypisania w tej taksonomii.
+     *
+     * @return array<string,array<int,int|string>>
+     */
+    private function requestedTerms(array $change): array
+    {
+        if (! array_key_exists('terms', $change)) {
+            return array();
+        }
+        $terms = $change['terms'];
+        $valid = is_array($terms) && $terms !== array() && ! array_is_list($terms);
+        foreach ($valid ? $terms : array() as $items) {
+            $valid = $valid && is_array($items) && array_is_list($items) && count($items) <= 100;
+            foreach ($valid ? $items : array() as $item) {
+                $valid = $valid && ((is_int($item) && $item > 0) || (is_string($item) && trim($item) !== '' && strlen($item) <= 200));
+            }
+        }
+        if (! $valid) {
+            throw new OperationFailure('asm_invalid_terms', 'Pole terms musi być obiektem {taksonomia: [identyfikator albo nazwa]}, najwyżej 100 pozycji w taksonomii.');
+        }
+        return $terms;
+    }
+
+    /**
+     * Zamienia terms na identyfikatory. Nazwa bez terminu tworzy go tylko przy $create.
+     * shortcut: cofnięcie operacji nie usuwa terminów utworzonych po nazwie; zmienić, gdy puste terminy zaczną przeszkadzać.
+     *
+     * @return array<string,array<int,int>>
+     */
+    private function resolveTerms(string $postType, array $change, bool $create): array
+    {
+        $resolved = array();
+        foreach ($this->requestedTerms($change) as $taxonomy => $items) {
+            $taxonomy = (string) $taxonomy;
+            $object = get_taxonomy($taxonomy);
+            if (! $object || ! is_object_in_taxonomy($postType, $taxonomy) || ! current_user_can($object->cap->assign_terms)) {
+                throw new OperationFailure('asm_term_forbidden', 'Taksonomia ' . $taxonomy . ' nie należy do tego typu wpisu albo brak uprawnienia do przypisywania.');
+            }
+            $ids = array();
+            foreach ($items as $item) {
+                $term = is_int($item)
+                    ? get_term($item, $taxonomy)
+                    : (get_term_by('name', $item, $taxonomy) ?: get_term_by('slug', $item, $taxonomy));
+                if (! $term instanceof \WP_Term && is_string($item) && $create && current_user_can($object->cap->manage_terms)) {
+                    $created = wp_insert_term(wp_slash($item), $taxonomy);
+                    $this->assertWordPressResult($created, 'asm_term_create_failed');
+                    $term = get_term((int) $created['term_id'], $taxonomy);
+                }
+                if (! $term instanceof \WP_Term) {
+                    throw new OperationFailure('asm_term_missing', 'Nie ma takiego terminu w taksonomii ' . $taxonomy . ': ' . $item . '.');
+                }
+                $ids[] = (int) $term->term_id;
+            }
+            $ids = array_values(array_unique($ids));
+            sort($ids);
+            $resolved[$taxonomy] = $ids;
+        }
+        return $resolved;
+    }
+
+    /** @param array<string,array<int,int>> $terms */
+    private function assignTerms(int $postId, array $terms): void
+    {
+        foreach ($terms as $taxonomy => $ids) {
+            $result = wp_set_object_terms($postId, $ids, $taxonomy, false);
+            if (is_wp_error($result)) {
+                throw new OperationFailure('asm_term_write_failed', $result->get_error_message());
+            }
+        }
+    }
+
+    private function changeTermsMatch(object $post, array $change): bool
+    {
+        try {
+            $expected = $this->resolveTerms((string) $post->post_type, $change, false);
+        } catch (OperationFailure $error) {
+            return false;
+        }
+        foreach ($expected as $taxonomy => $ids) {
+            $assigned = wp_get_object_terms((int) $post->ID, $taxonomy, array('fields' => 'ids'));
+            if (is_wp_error($assigned)) {
+                return false;
+            }
+            $assigned = array_map('intval', (array) $assigned);
+            sort($assigned);
+            if ($assigned !== $ids) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function changeMetaMatches(int $postId, array $change): bool

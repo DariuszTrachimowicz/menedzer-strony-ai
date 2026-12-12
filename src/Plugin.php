@@ -176,6 +176,7 @@ final class Plugin
             $registry->register('media.create', new MediaResource('create', $staging, $storage));
             $registry->register('media.update', new MediaResource('update', $staging, $storage));
             $registry->register('media.replace', new MediaResource('replace', $staging, $storage));
+            $registry->register('media.crop', new MediaResource('crop', $staging, $storage));
             $registry->register('media.delete', new MediaResource('delete', $staging, $storage));
             $registry->register('file.create', new FileResource('create', $paths, $storage));
             $registry->register('file.write', new FileResource('write', $paths, $storage));

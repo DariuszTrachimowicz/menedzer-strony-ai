@@ -4,9 +4,9 @@ namespace ASM\MCP;
 
 final class Policy {
     public const SCOPES = ['publicread'=>'Publiczny odczyt','drafts'=>'Praca nad szkicami','publish'=>'Publikowanie','full'=>'Pełne zarządzanie stroną'];
-    public static function error(string $code = 'forbidden', int $status = 403): \WP_Error {
+    public static function error(string $code = 'forbidden', int $status = 403, string $detail = ''): \WP_Error {
         $messages = ['invalid'=>'Nieprawidłowe pola lub wartości żądania.', 'forbidden'=>'Brak dostępu do tej czynności lub zasobu.', 'conflict'=>'Zasób zmienił się. Zachowano późniejszą zmianę.', 'busy'=>'Operacja trwa lub jej wynik wymaga sprawdzenia. Nie ponawiaj zapisu.', 'storage'=>'Nie można bezpiecznie zapisać stanu. Sprawdź wynik operacji.', 'dependency'=>'Operacje wymagają aktywnego Menedżera Strony AI z obsługą natywnego API.', 'auth'=>'Poświadczenie nie zostało przyjęte.', 'rate'=>'Zbyt wiele żądań. Spróbuj po upływie minuty.'];
-        return new \WP_Error('asm_mcp_'.$code, $messages[$code] ?? 'Nie można wykonać żądania.', ['status'=>$status]);
+        return new \WP_Error('asm_mcp_'.$code, ($messages[$code] ?? 'Nie można wykonać żądania.').($detail!=='' ? ' '.$detail : ''), ['status'=>$status]);
     }
     public static function closed(array $data, array $allowed, array $required = []): bool {
         return !array_diff(array_keys($data), $allowed) && !array_diff($required, array_keys($data));
