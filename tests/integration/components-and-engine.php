@@ -209,6 +209,41 @@ foreach (wp_get_post_revisions($sharedId) as $revision) {
 }
 $check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($sharedId) !== null, 'dwóch operatorów: znacznik bez operacji nie odblokowuje cofnięcia');
 wp_delete_post($sharedId, true);
+
+// Stary REST: podgląd przygotowuje A, wykonuje i cofa B. Rewizje zapisuje B, więc nie dostają znacznika operacji A
+// i blokują cofnięcie utworzenia przez A.
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Podgląd A, wykonanie B', 'post_content' => 'wersja pierwsza'));
+$mixedId = (int) ($created->target()['id'] ?? 0);
+$preview = $engine->preview(array('action' => 'content.update', 'target' => array('type' => 'posts', 'id' => $mixedId), 'change' => array('post_content' => 'wykonane przez B')), $operatorA, true);
+wp_set_current_user($operatorB);
+$executed = $engine->execute($preview->id(), 'test-' . bin2hex(random_bytes(8)));
+$engine->rollback($preview->id());
+wp_set_current_user($operatorA);
+clean_post_cache($mixedId);
+$mixedMarks = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND m.meta_key = '_asm_revision'", $mixedId));
+$check($executed->status() === 'verified' && get_post($mixedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($mixedId)) > 0 && $mixedMarks === 0, 'podgląd A, wykonanie B: rewizje B bez znacznika');
+// Nawet z dopisanym znacznikiem cofniętej operacji A rewizja autora B zostaje w pomiarze.
+foreach (wp_get_post_revisions($mixedId) as $revision) {
+    update_metadata('post', (int) $revision->ID, '_asm_revision', $preview->id());
+}
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($mixedId) !== null, 'podgląd A, wykonanie B: rewizje autora B blokują cofnięcie utworzenia mimo znacznika');
+wp_delete_post($mixedId, true);
+
+// Błąd SQL przy odczycie powiązań przerywa pomiar: brak listy rewizji to nie „brak rewizji”.
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Błąd odczytu', 'post_content' => 'wersja pierwsza'));
+$brokenId = (int) ($created->target()['id'] ?? 0);
+wp_update_post(array('ID' => $brokenId, 'post_content' => 'zmiana redaktora'));
+wp_update_post(array('ID' => $brokenId, 'post_content' => 'wersja pierwsza'));
+$wpdb->update($wpdb->posts, array('post_modified' => get_post($brokenId)->post_date, 'post_modified_gmt' => '0000-00-00 00:00:00'), array('ID' => $brokenId));
+clean_post_cache($brokenId);
+$breakChildren = static function ($query) { return strpos($query, 'WHERE post_parent=') !== false ? 'SELECT * FROM asm_nie_ma_takiej_tabeli' : $query; };
+add_filter('query', $breakChildren);
+$suppressed = $wpdb->suppress_errors(true);
+$refused = $fails(static fn() => $engine->rollback($created->id()), 'asm_storage_failed');
+$wpdb->suppress_errors($suppressed);
+remove_filter('query', $breakChildren);
+$check($refused && get_post($brokenId) !== null && count(wp_get_post_revisions($brokenId)) > 0, 'błąd SQL przy odczycie wpisów podrzędnych: cofnięcie odmówione, wpis i rewizje zostają');
+wp_delete_post($brokenId, true);
 require_once ABSPATH . 'wp-admin/includes/user.php';
 wp_delete_user($operatorB);
 

@@ -293,23 +293,32 @@ final class OperationEngine
         if (($target['type'] ?? '') === 'posts') {
             global $wpdb;
             $id=(int)($target['id']??0);
-            $snapshot['related_comments']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id),ARRAY_A);
-            $snapshot['children']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d ORDER BY ID",$id),ARRAY_A);
-            $marks=$wpdb->get_results($wpdb->prepare("SELECT m.post_id, m.meta_value FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID=m.post_id WHERE p.post_parent=%d AND p.post_type='revision' AND m.meta_key=%s",$id,self::REVISION_MARK),ARRAY_A);
-            if ($wpdb->last_error) { throw new OperationFailure('asm_storage_failed','Nie można odczytać stanu powiązań wpisu.'); }
+            // Błąd sprawdzamy po każdym zapytaniu: wpdb zeruje last_error przy następnym, a pusta lista po błędzie
+            // wyglądałaby jak wpis bez powiązań.
+            $read=static function (string $sql) use ($wpdb): array {
+                $rows=$wpdb->get_results($sql,ARRAY_A);
+                if ($wpdb->last_error || !is_array($rows)) { throw new OperationFailure('asm_storage_failed','Nie można odczytać stanu powiązań wpisu.'); }
+                return $rows;
+            };
+            $snapshot['related_comments']=$read($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id));
+            $snapshot['children']=$read($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d ORDER BY ID",$id));
+            $marks=$read($wpdb->prepare("SELECT m.post_id, m.meta_value, p.post_author FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID=m.post_id WHERE p.post_parent=%d AND p.post_type='revision' AND m.meta_key=%s",$id,self::REVISION_MARK));
             // Zmiana i jej cofnięcie zostawiają rewizje, a wpis jest ten sam. Z pomiaru wypada tylko rewizja z dowodem:
-            // zapisała ją operacja na tym samym wpisie, tego samego operatora, zakończona cofnięciem. Reszta historii
-            // (redaktorzy, inni operatorzy, autozapisy) zostaje i blokuje cofnięcie, które skasowałoby ją razem z wpisem.
-            $own=array(); $checked=array();
-            foreach ((array)$marks as $mark) {
+            // zapisała ją operacja na tym samym wpisie, tego samego operatora (który jest też autorem rewizji), zakończona
+            // cofnięciem. Reszta historii (redaktorzy, inni operatorzy, autozapisy) zostaje i blokuje cofnięcie, które
+            // skasowałoby ją razem z wpisem. Brak dowodu, także nieczytelna albo usunięta operacja, to rewizja w pomiarze.
+            $own=array(); $checked=array(); $actor=$operation->actorId();
+            foreach ($marks as $mark) {
                 $markId=(string)$mark['meta_value'];
-                if (!isset($checked[$markId])) {
-                    $source=$markId!=='' ? $this->store->get($markId) : null;
+                if ($actor<=0 || $markId==='' || (int)$mark['post_author']!==$actor) { continue; }
+                // shortcut: najwyżej 50 różnych operacji na pomiar (każda to odczyt i odszyfrowanie); dalsze rewizje zostają w pomiarze.
+                if (!isset($checked[$markId]) && count($checked)<50) {
+                    try { $source=$this->store->get($markId); } catch (\Throwable $error) { $source=null; }
                     $checked[$markId]=$source instanceof Operation && $source->status()==='rolled_back'
-                        && $source->actorId()===$operation->actorId()
+                        && $source->actorId()===$actor
                         && ($source->target()['type']??'')==='posts' && (int)($source->target()['id']??0)===$id;
                 }
-                if ($checked[$markId]) { $own[(int)$mark['post_id']]=true; }
+                if (!empty($checked[$markId])) { $own[(int)$mark['post_id']]=true; }
             }
             $snapshot['children']=array_values(array_filter((array)$snapshot['children'], static fn(array $row): bool => !isset($own[(int)$row['ID']])));
         }
@@ -325,7 +334,11 @@ final class OperationEngine
         $target = $operation->target();
         $postId = (int) ($target['id'] ?? 0);
         if (($target['type'] ?? '') !== 'posts' || $postId <= 0 || strpos($operation->action(), 'content.') !== 0
-            || ! function_exists('add_action') || ! function_exists('add_metadata')) {
+            || ! function_exists('add_action') || ! function_exists('add_metadata') || ! function_exists('get_current_user_id')) {
+            return null;
+        }
+        // Stary REST pozwala wykonać cudzy podgląd: rewizja wykonawcy nie jest wtedy pracą autora operacji.
+        if ($operation->actorId() <= 0 || get_current_user_id() !== $operation->actorId()) {
             return null;
         }
         $operationId = $operation->id();
