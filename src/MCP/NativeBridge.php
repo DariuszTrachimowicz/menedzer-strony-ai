@@ -118,7 +118,8 @@ final class NativeBridge {
             $row=$wpdb->get_row($wpdb->prepare('SELECT * FROM '.Connections::table('operations').' WHERE id=%s AND connection_id=%s AND owner_id=%d',$a['operation_id'],$fresh['id'],$fresh['owner_id']),ARRAY_A);
             if($wpdb->last_error) { return Policy::error('storage',503); }
             if(!$row || $row['plan']!=='{}' || !hash_equals(hash('sha256','native:'.$row['id']),$row['plan_hash'])) { return Policy::error(); }
-            $op=self::$engine->get($row['id']);
+            // Odczyt statusu uzgadnia operację przerwaną w trakcie, bez ponownego zapisu.
+            $op=$name==='wp_operation_status'?self::$engine->reconcile($row['id']):self::$engine->get($row['id']);
             if($op->id()!==$row['id'] || $op->actorId()!==(int)$fresh['owner_id'] || $op->action()!==$row['action'] || !$op->guardedRollback()) { return Policy::error(); }
             $allowed=self::authorize($op->action(),$op->target(),$op->change(),$op->snapshot()); if(is_wp_error($allowed)) { return $allowed; }
             if($name==='wp_operation_execute') {
@@ -130,13 +131,13 @@ final class NativeBridge {
                 if($wpdb->update(Connections::table('operations'),['execution_key'=>$key],['id'=>$row['id']])===false) { return Policy::error('storage',503); }
                 $op=self::$engine->execute($row['id'],'mcp-full:'.$key);
             } elseif($name==='wp_operation_rollback') {
-                if(in_array($op->status(),['verified','failed'],true) && $op->afterHash()!==null) { $allowed=self::authorizeRollback($op); if(is_wp_error($allowed)) { return $allowed; } }
+                if(self::$engine->rollbackAvailable($op)) { $allowed=self::authorizeRollback($op); if(is_wp_error($allowed)) { return $allowed; } }
                 $op=self::$engine->rollback($row['id']);
             }
             if($op->id()!==$row['id']) { return Policy::error('storage',503); }
             if($wpdb->update(Connections::table('operations'),['status'=>$op->status()],['id'=>$row['id']])===false) { return Policy::error('storage',503); }
             return self::dto($op,(int)$row['expires_at']);
-        } catch(OperationFailure $e) { return new \WP_Error($e->operationCode(),'Operacja została zatrzymana: '.$e->operationCode().'.',['status'=>409]); }
+        } catch(OperationFailure $e) { return new \WP_Error($e->operationCode(),'Operacja została zatrzymana: '.$e->operationCode().'. '.$e->getMessage(),['status'=>409]); }
         catch(\Throwable $e) { error_log('ASM MCP: native bridge failure '.get_class($e)); return Policy::error('storage',503); }
         finally { wp_set_current_user($prior); $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$lock)); if($wpdb->last_error) { error_log('ASM MCP: native lock release failed.'); } }
     }
@@ -208,6 +209,6 @@ final class NativeBridge {
         return $wpdb->insert(Connections::table('operations'),['id'=>$id,'connection_id'=>$c['id'],'owner_id'=>$c['owner_id'],'plan'=>'{}','plan_hash'=>$hash,'action'=>$action,'status'=>$status,'expires_at'=>$expires,'created_at'=>time(),'pre_hash'=>'','before_fp'=>''])===1;
     }
     private static function dto(Operation $op,int $expires): array {
-        return ['id'=>$op->id(),'action'=>$op->action(),'target'=>array_intersect_key($op->target(),array_flip(['type','id','path','hook','timestamp','menu_id'])),'status'=>$op->status(),'error_code'=>$op->errorCode(),'precondition_hash'=>$op->preconditionHash(),'expires_at'=>$expires,'changed_fields'=>array_keys($op->change()),'rollback_available'=>in_array($op->status(),['verified','failed'],true) && $op->afterHash()!==null];
+        return ['id'=>$op->id(),'action'=>$op->action(),'target'=>array_intersect_key($op->target(),array_flip(['type','id','path','hook','timestamp','menu_id'])),'status'=>$op->status(),'error_code'=>$op->errorCode(),'precondition_hash'=>$op->preconditionHash(),'expires_at'=>$expires,'changed_fields'=>array_keys($op->change()),'rollback_available'=>self::$engine->rollbackAvailable($op)];
     }
 }

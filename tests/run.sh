@@ -11,7 +11,9 @@ if [ "${ASM_TESTS_INSIDE:-}" != "1" ]; then
     # Lista z Gita powstaje na hoście: w obrazie php nie ma gita. Nieśledzone testy też wchodzą, żeby nowy test działał przed commitem.
     files="$(git ls-files -- '*.php'; git ls-files --others --exclude-standard -- '*.php')"
     root="$(pwd -W 2>/dev/null || pwd)"
-    printf '%s\n' "$files" | MSYS_NO_PATHCONV=1 docker run --rm -i -e ASM_TESTS_INSIDE=1 -v "$root:/app:ro" -w /app php:8.3-cli bash tests/run.sh
+    # Źródła WordPressa (prawdziwy wp_kses_post) są opcjonalne: ASM_WP_SRC=C:/sciezka/do/WordPress/src. Bez nich test kses jest pomijany.
+    wp=(); [ -f "${ASM_WP_SRC:-}/wp-includes/kses.php" ] && wp=(-v "$ASM_WP_SRC:/wp:ro")
+    printf '%s\n' "$files" | MSYS_NO_PATHCONV=1 docker run --rm -i -e ASM_TESTS_INSIDE=1 -v "$root:/app:ro" "${wp[@]}" -w /app php:8.3-cli bash tests/run.sh
     exit $?
 fi
 

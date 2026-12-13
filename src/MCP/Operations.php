@@ -179,7 +179,8 @@ final class Operations {
                 $ch=$plan['change']; $expectedContent = str_replace($ch['old'],$ch['new'],get_post($target)->{$ch['field']});
             }
             $result = self::upstream($fresh,$id.'/'.($rollback?'rollback':'execute'),[],$rollback?'':$namespace);
-            if (is_wp_error($result)) { return $result; }
+            // Odmowa cofnięcia niczego nie zmieniła: wiersz wraca do verified, inaczej zostałby w rolling_back na stałe.
+            if (is_wp_error($result)) { if ($rollback) { $wpdb->query('ROLLBACK'); $transaction=false; self::save($id,['status'=>'verified']); } return $result; }
             if (($result['id']??'')!==$id || !self::matches($result,$plan)) { throw new \RuntimeException('storage'); }
             $newId = $r['action']==='content.create'?(int)($result['target']['id']??0):0;
             $actual = $newId?:$target;

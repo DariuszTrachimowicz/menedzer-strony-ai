@@ -83,11 +83,7 @@ final class MediaResource
                 continue;
             }
             $relative = 'media/' . hash('sha256', $path) . '-' . basename($path);
-            // Magazyn zakłada pusty plik, treść dochodzi przez copy(): duży plik nie przechodzi przez pamięć.
-            $backupPath = $this->storage->store($operationId, $relative, '');
-            if (! copy($path, $backupPath)) {
-                throw new OperationFailure('asm_media_backup_failed', 'Nie udało się zapisać kopii pliku załącznika.');
-            }
+            $backupPath = $this->storage->storeFile($operationId, $relative, $path);
             $backups[] = array(
                 'original_path' => $path,
                 'backup_path' => $backupPath,

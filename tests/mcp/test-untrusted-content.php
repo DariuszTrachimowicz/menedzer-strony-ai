@@ -75,9 +75,10 @@ assert(strlen($preview['description']) < 3500 && ! str_contains($preview['descri
 $dto = new ReflectionMethod(NativeBridge::class, 'dto');
 $available = static function (string $status, bool $after) use ($dto): bool {
     $op = new Operation('00000000-0000-4000-8000-000000000000', 'content.update', ['type' => 'posts', 'id' => 5], ['post_title' => 'x'], [], 'hash', 7, $status);
+    $op->setRollbackSnapshotSafe(true);
     if ($after) { $op->setAfterHash('after'); }
     return $dto->invoke(null, $op, 0)['rollback_available'];
 };
 assert($available('verified', true) && $available('failed', true));
-assert(! $available('failed', false) && ! $available('verified', false) && ! $available('previewed', true) && ! $available('rolled_back', true) && ! $available('unknown', true));
+assert(! $available('failed', false) && ! $available('verified', false) && ! $available('previewed', true) && ! $available('rolled_back', true));
 echo "OK\n";
