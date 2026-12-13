@@ -12,11 +12,24 @@ namespace ASM\Database;
  */
 final class QueryPolicy
 {
-    private string $databaseName;
+    /** Najwięcej wierszy z jednego odczytu (kopia przed zmianą, wyszukiwanie, weryfikacja). */
+    public const MAX_ROWS = 5000;
 
-    public function __construct(?string $databaseName = null)
+    private string $databaseName;
+    private string $prefix;
+    /** @var array<int,string> */
+    private array $accountTables;
+
+    public function __construct(?string $databaseName = null, ?string $prefix = null)
     {
+        global $wpdb;
         $this->databaseName = $databaseName ?? (defined('DB_NAME') ? (string) DB_NAME : '');
+        $site = is_object($wpdb) ? $wpdb : null;
+        // W sieci witryn konta leżą pod prefiksem bazowym, a tabele wtyczki pod prefiksem witryny (wp_2_).
+        $this->prefix = $prefix ?? (string) ($site->base_prefix ?? $site->prefix ?? '');
+        $this->accountTables = $prefix === null && $site !== null
+            ? array_filter(array((string) ($site->users ?? ''), (string) ($site->usermeta ?? '')))
+            : array();
     }
 
     /** @return true|\WP_Error */
@@ -31,6 +44,21 @@ final class QueryPolicy
         }
         if ($this->referencesExternalDatabase($normalized)) {
             return $this->forbidden();
+        }
+        // Tabele połączeń i OAuth trzymają skróty tokenów i wiązania: nie wracają do modelu nawet odczytem.
+        if ($this->touches($normalized, array('asm_mcp_[A-Za-z0-9_$]*'))) {
+            return $this->protectedTable();
+        }
+        if (preg_match_all('/\bLIMIT\s+(\d+)(?:\s*,\s*(\d+))?/i', $normalized, $limits, PREG_SET_ORDER) > 0) {
+            foreach ($limits as $limit) {
+                if ((int) ($limit[2] ?? $limit[1]) > self::MAX_ROWS) {
+                    return new \WP_Error(
+                        'asm_database_limit_too_high',
+                        'LIMIT nie może przekraczać ' . self::MAX_ROWS . ' wierszy. Pobierz dane partiami (LIMIT z OFFSET).',
+                        array('status' => 400)
+                    );
+                }
+            }
         }
         if (
             preg_match('/^SELECT\b/i', $normalized) === 1
@@ -59,7 +87,68 @@ final class QueryPolicy
         if ($this->referencesExternalDatabase($normalized)) {
             return $this->forbidden();
         }
+        // Konta i własne tabele wtyczki (połączenia, poświadczenia, dziennik) są poza zasięgiem database.execute.
+        if ($this->touches($normalized, array('users', 'usermeta', 'asm_[A-Za-z0-9_$]*'))) {
+            return $this->protectedTable();
+        }
         return true;
+    }
+
+    /**
+     * Odczyt z twardym limitem wierszy. sql_select_limit obejmuje SELECT bez LIMIT na najwyższym poziomie
+     * (agregaty, LIMIT tylko w podzapytaniu), a jawny LIMIT ogranicza validateRead.
+     * @return array<int,array<string,mixed>>|\WP_Error
+     */
+    public function fetch(object $database, string $query)
+    {
+        $allowed = $this->validateRead($query);
+        if ($allowed instanceof \WP_Error) {
+            return $allowed;
+        }
+        $database->query('SET SESSION sql_select_limit = ' . (self::MAX_ROWS + 1));
+        try {
+            $rows = $database->get_results($query, defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A');
+            $error = (string) ($database->last_error ?? '');
+        } finally {
+            $database->query('SET SESSION sql_select_limit = DEFAULT');
+        }
+        if ($error !== '' || ! is_array($rows)) {
+            return new \WP_Error('asm_database_read_failed', 'Baza zwróciła błąd przy odczycie.', array('status' => 500));
+        }
+        if (count($rows) > self::MAX_ROWS) {
+            return new \WP_Error(
+                'asm_database_limit_too_high',
+                'Zapytanie zwraca ponad ' . self::MAX_ROWS . ' wierszy. Dodaj LIMIT albo zawęź warunek.',
+                array('status' => 400)
+            );
+        }
+        return $rows;
+    }
+
+    /**
+     * Czy zapytanie wymienia tabelę chronioną: po normalizacji nazwa z `apostrofów`, z nazwą bazy i w dowolnej
+     * wielkości liter wygląda tak samo, a komentarz w środku nazwy odrzuca już normalize().
+     * @param array<int,string> $names Wzorce nazw bez prefiksu.
+     */
+    private function touches(string $query, array $names): bool
+    {
+        // shortcut: szuka nazwy w całym tekście zapytania bez parsera SQL (odrzuca też alias o takiej nazwie, a zapis pliku PHP ją omija), rozbudować, gdy pełny dostęp przestanie obejmować zapis plików PHP.
+        $tables = preg_quote($this->prefix, '/') . '(?:\d+_)?(?:' . implode('|', $names) . ')';
+        if (in_array('users', $names, true)) {
+            foreach ($this->accountTables as $table) {
+                $tables .= '|' . preg_quote($table, '/');
+            }
+        }
+        return preg_match('/(?<![A-Za-z0-9_$])(?:' . $tables . ')(?![A-Za-z0-9_$])/i', $query) === 1;
+    }
+
+    private function protectedTable(): \WP_Error
+    {
+        return new \WP_Error(
+            'asm_database_table_protected',
+            'Tabele kont i własne tabele Menedżera Strony AI są poza zasięgiem zapytań SQL.',
+            array('status' => 403)
+        );
     }
 
     /**

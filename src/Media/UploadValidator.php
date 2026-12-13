@@ -13,6 +13,11 @@ final class UploadValidator
         $this->maxBytes = $maxBytes;
     }
 
+    public function maxBytes(): int
+    {
+        return $this->maxBytes;
+    }
+
     /** @return array<string,mixed>|\WP_Error */
     public function validate(string $path, string $claimedName)
     {

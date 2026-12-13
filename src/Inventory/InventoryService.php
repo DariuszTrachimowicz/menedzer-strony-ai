@@ -6,6 +6,27 @@ namespace ASM\Inventory;
 
 final class InventoryService
 {
+    /**
+     * Z danych aktualizacji zostaje nazwa i wersje. Surowy wpis ma adres paczki, a wtyczki premium
+     * wpisują w niego klucz licencji.
+     * @param mixed $transient Wartość update_plugins albo update_themes.
+     * @param array<string,array<string,mixed>> $installed Zainstalowane komponenty według identyfikatora.
+     * @return array<int,array<string,string>>
+     */
+    public static function pendingUpdates($transient, array $installed = array()): array
+    {
+        $items = array();
+        foreach ((array) ($transient->response ?? array()) as $id => $update) {
+            $update = (array) $update;
+            $items[] = array(
+                'name' => (string) ($installed[$id]['name'] ?? $id),
+                'version' => (string) ($installed[$id]['version'] ?? ((array) ($transient->checked ?? array()))[$id] ?? ''),
+                'new_version' => (string) ($update['new_version'] ?? ''),
+            );
+        }
+        return $items;
+    }
+
     /** @return array<string,mixed> */
     public function collect(): array
     {
@@ -33,6 +54,13 @@ final class InventoryService
             }
         }
 
+        $coreUpdates = array();
+        foreach ((array) (get_site_transient('update_core')->updates ?? array()) as $update) {
+            if ((string) ($update->response ?? '') === 'upgrade') {
+                $coreUpdates[] = array('name' => 'WordPress', 'version' => get_bloginfo('version'), 'new_version' => (string) ($update->version ?? ''));
+            }
+        }
+
         return array(
             'wordpress' => array(
                 'version' => get_bloginfo('version'),
@@ -54,9 +82,9 @@ final class InventoryService
             ),
             'plugins' => $plugins,
             'updates' => array(
-                'core' => get_site_transient('update_core'),
-                'plugins' => get_site_transient('update_plugins'),
-                'themes' => get_site_transient('update_themes'),
+                'core' => $coreUpdates,
+                'plugins' => self::pendingUpdates(get_site_transient('update_plugins'), array_column($plugins, null, 'file')),
+                'themes' => self::pendingUpdates(get_site_transient('update_themes')),
             ),
             'database' => array(
                 'name' => defined('DB_NAME') ? DB_NAME : null,

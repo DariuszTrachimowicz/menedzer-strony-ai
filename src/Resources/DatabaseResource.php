@@ -70,7 +70,25 @@ final class DatabaseResource
         $backupQuery = (string) ($change['backup_query'] ?? '');
         $rollbackSql = (array) ($change['rollback_sql'] ?? array());
         $nonData = preg_match('/^(OPTIMIZE|REPAIR)\s+TABLE\b/i', ltrim($sql)) === 1;
-        if (! $nonData && ($backupQuery === '' || $rollbackSql === array())) {
+        // DROP i TRUNCATE: kopię całej tabeli robi wtyczka, bo backup_query i rollback_sql od wołającego nie muszą jej odtwarzać.
+        $dump = null;
+        if (preg_match('/^\s*(DROP|TRUNCATE)\s+TABLE\b/i', $sql, $kind) === 1) {
+            if (preg_match('/^\s*(?:DROP|TRUNCATE)\s+TABLE\s+(?:IF\s+EXISTS\s+)?`?([A-Za-z0-9_$]+)`?\s*;?\s*$/i', $sql, $name) !== 1) {
+                throw new OperationFailure('asm_database_backup_required', 'DROP i TRUNCATE przyjmują jedną tabelę na operację, bez nazwy bazy.');
+            }
+            $count = $this->policy->fetch($this->database, 'SELECT COUNT(*) AS n FROM `' . $name[1] . '`');
+            $create = (array) $this->database->get_row('SHOW CREATE TABLE `' . $name[1] . '`', ARRAY_N);
+            if ($count instanceof \WP_Error || empty($create[1])) {
+                throw new OperationFailure('asm_database_backup_failed', 'Nie udało się odczytać tabeli do kopii.');
+            }
+            if ((int) ($count[0]['n'] ?? 0) > QueryPolicy::MAX_ROWS) {
+                throw new OperationFailure('asm_database_backup_too_large', 'Tabela ma ponad ' . QueryPolicy::MAX_ROWS . ' wierszy: wtyczka nie zrobi jej kopii, więc nie wykona polecenia.');
+            }
+            $dump = array('name' => $name[1], 'create' => (string) $create[1], 'dropped' => strtoupper($kind[1]) === 'DROP');
+            $backupQuery = 'SELECT * FROM `' . $name[1] . '` LIMIT ' . QueryPolicy::MAX_ROWS;
+            $rollbackSql = array();
+        }
+        if (! $nonData && $dump === null && ($backupQuery === '' || $rollbackSql === array())) {
             throw new OperationFailure(
                 'asm_database_backup_required',
                 'Zmiana danych wymaga backup_query oraz rollback_sql.'
@@ -79,11 +97,11 @@ final class DatabaseResource
 
         $rows = array();
         if ($backupQuery !== '') {
-            $readAllowed = $this->policy->validateRead($backupQuery);
-            if ($readAllowed instanceof \WP_Error) {
-                throw new OperationFailure($readAllowed->get_error_code(), $readAllowed->get_error_message());
+            $rows = $this->policy->fetch($this->database, $backupQuery);
+            // Błąd odczytu nie może udawać pustej kopii.
+            if ($rows instanceof \WP_Error) {
+                throw new OperationFailure($rows->get_error_code(), $rows->get_error_message());
             }
-            $rows = (array) $this->database->get_results($backupQuery, ARRAY_A);
             if (isset($change['expected_rows']) && count($rows) !== (int) $change['expected_rows']) {
                 throw new OperationFailure('asm_database_row_conflict', 'Liczba rekordów nie zgadza się z oczekiwaniem.');
             }
@@ -107,6 +125,7 @@ final class DatabaseResource
                 'rows' => $rows,
                 'backup_query' => $backupQuery,
                 'rollback_sql' => array_values($rollbackSql),
+                'table' => $dump,
             ),
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
         );
@@ -136,21 +155,22 @@ final class DatabaseResource
     public function verify(array $target, array $change): ?bool
     {
         if (! empty($change['verification_query'])) {
-            $query = (string) $change['verification_query'];
-            $allowed = $this->policy->validateRead($query);
-            if ($allowed instanceof \WP_Error) {
+            $rows = $this->policy->fetch($this->database, (string) $change['verification_query']);
+            if ($rows instanceof \WP_Error) {
                 return false;
             }
-            $rows = (array) $this->database->get_results($query, ARRAY_A);
-            $hash = hash('sha256', (string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-            return ! empty($change['verification_hash'])
-                ? hash_equals((string) $change['verification_hash'], $hash)
-                : true;
+            if (! empty($change['verification_hash'])) {
+                $hash = hash('sha256', (string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+                return hash_equals((string) $change['verification_hash'], $hash);
+            }
+            // Samo zapytanie bez oczekiwanego skrótu niczego nie potwierdza: decyduje liczba zmienionych wierszy.
         }
         if (isset($change['expected_affected_rows'])) {
             return $this->lastAffected === (int) $change['expected_affected_rows'];
         }
-        return $this->lastAffected !== null;
+        // Zapis, który nie zmienił żadnego wiersza, nie jest potwierdzony (oczekiwane zero: expected_affected_rows).
+        $changesRows = preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', (string) ($change['sql'] ?? '')) === 1;
+        return $this->lastAffected !== null && ($this->lastAffected > 0 || ! $changesRows);
     }
 
     public function rollback(array $target, array $snapshot): void
@@ -160,6 +180,19 @@ final class DatabaseResource
         $payload = is_string($json) ? json_decode($json, true) : null;
         if (! is_array($payload)) {
             throw new OperationFailure('asm_database_backup_missing', 'Brakuje prywatnej kopii bazy.');
+        }
+        $dump = $payload['table'] ?? null;
+        if (is_array($dump) && preg_match('/^[A-Za-z0-9_$]+$/', (string) ($dump['name'] ?? '')) === 1) {
+            $table = (string) $dump['name'];
+            $failed = ! empty($dump['dropped']) && $this->database->query((string) $dump['create']) === false;
+            // Wiersze wracają tylko do pustej tabeli: cofnięcie polecenia, które się nie wykonało, niczego nie dubluje.
+            $failed = $failed || (int) $this->database->get_var('SELECT COUNT(*) FROM `' . $table . '`') !== 0 || ! empty($this->database->last_error);
+            foreach ((array) ($payload['rows'] ?? array()) as $row) {
+                $failed = $failed || $this->database->insert($table, (array) $row) === false;
+            }
+            if ($failed) {
+                throw new OperationFailure('asm_database_rollback_failed', 'Nie udało się odtworzyć tabeli z kopii.');
+            }
         }
         foreach ((array) ($payload['rollback_sql'] ?? array()) as $statement) {
             $allowed = $this->policy->validateMutation((string) $statement);
@@ -184,11 +217,10 @@ final class DatabaseResource
         if ($query === '') {
             return true;
         }
-        $allowed = $this->policy->validateRead($query);
-        if ($allowed instanceof \WP_Error) {
+        $rows = $this->policy->fetch($this->database, $query);
+        if ($rows instanceof \WP_Error) {
             return false;
         }
-        $rows = (array) $this->database->get_results($query, ARRAY_A);
         $hash = hash(
             'sha256',
             (string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
