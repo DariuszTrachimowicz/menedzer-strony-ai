@@ -107,7 +107,14 @@ final class FileResource
 
     public function snapshotWithChange(array $target, array $change): array
     {
+        $this->assertChange($change);
         $snapshot = $this->snapshot($target);
+        if ($this->mode === 'create' && ! empty($snapshot['exists'])) {
+            throw new OperationFailure('asm_file_exists', 'Plik już istnieje. Istniejący plik zmienia się akcją file.write albo file.patch.');
+        }
+        if (in_array($this->mode, array('create', 'write', 'patch'), true)) {
+            $this->plannedContent(empty($snapshot['exists']) ? '' : (string) file_get_contents((string) $snapshot['path']), $change);
+        }
         if ($this->mode === 'move') {
             $snapshot['destination'] = (string) ($change['destination'] ?? '');
         }
@@ -121,6 +128,7 @@ final class FileResource
 
     public function applyWithSnapshot(array $target, array $change, array $snapshot): void
     {
+        $this->assertChange($change);
         $path = (string) ($target['path'] ?? $target['id'] ?? '');
         $resolved = $this->paths->resolve($path, ! in_array($this->mode, array('create'), true));
         if ($resolved instanceof \WP_Error) {
@@ -140,30 +148,64 @@ final class FileResource
             if (! is_dir(dirname($destination)) && ! mkdir(dirname($destination), 0755, true)) {
                 throw new OperationFailure('asm_file_directory_failed', 'Nie udało się utworzyć katalogu docelowego.');
             }
+            // Zmiana rozszerzenia na .php nie może ominąć kontroli składni.
+            $this->assertPhpSyntax($destination, (string) file_get_contents($resolved));
             if (! rename($resolved, $destination)) {
                 throw new OperationFailure('asm_file_move_failed', 'Nie udało się przenieść pliku.');
             }
             return;
         }
 
+        if ($this->mode === 'create' && file_exists($resolved)) {
+            throw new OperationFailure('asm_file_exists', 'Plik już istnieje. Istniejący plik zmienia się akcją file.write albo file.patch.');
+        }
+        $current = is_file($resolved) ? file_get_contents($resolved) : '';
+        if (! is_string($current)) {
+            throw new OperationFailure('asm_file_unreadable', 'Nie można odczytać pliku przed zapisem.');
+        }
+        $this->atomicWrite($resolved, $this->plannedContent($current, $change), (int) ($snapshot['permissions'] ?? 0644));
+    }
+
+    /** Brak wymaganego pola albo nieznane pole to błąd przed zapisem, nie pusty plik. */
+    private function assertChange(array $change): void
+    {
+        $fields = array(
+            'create' => array('content'),
+            'write' => array('content'),
+            'patch' => array('old', 'new', 'expected_occurrences'),
+            'move' => array('destination'),
+        )[$this->mode] ?? array();
+        $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $fields));
+        if ($unknown) {
+            throw new OperationFailure('asm_unsupported_field', 'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Dozwolone: ' . implode(', ', $fields) . '.');
+        }
+        foreach (array_diff($fields, array('expected_occurrences')) as $field) {
+            if (! is_string($change[$field] ?? null)) {
+                throw new OperationFailure('asm_missing_field', 'Pole ' . $field . ' jest wymagane i musi być tekstem. Pusty tekst trzeba podać jawnie.');
+            }
+        }
+    }
+
+    /** Treść po zmianie. Odmawia, gdy zapis wstawiłby znacznik redakcji w miejsce ukrytych haseł. */
+    private function plannedContent(string $current, array $change): string
+    {
         $content = (string) ($change['content'] ?? '');
         if ($this->mode === 'patch') {
-            $current = file_get_contents($resolved);
-            if (! is_string($current)) {
-                throw new OperationFailure('asm_file_unreadable', 'Nie można odczytać pliku do patcha.');
-            }
-            $patched = ExactReplacement::apply(
+            $content = ExactReplacement::apply(
                 $current,
-                (string) ($change['old'] ?? ''),
-                (string) ($change['new'] ?? ''),
+                (string) $change['old'],
+                (string) $change['new'],
                 (int) ($change['expected_occurrences'] ?? 1)
             );
-            if ($patched instanceof \WP_Error) {
-                throw new OperationFailure($patched->get_error_code(), $patched->get_error_message());
+            if ($content instanceof \WP_Error) {
+                throw new OperationFailure($content->get_error_code(), $content->get_error_message());
             }
-            $content = $patched;
         }
-        $this->atomicWrite($resolved, $content, (int) ($snapshot['permissions'] ?? 0644));
+        // Odczyt oddaje hasła jako [REDACTED]. Napis bywa też w zwykłym kodzie, więc liczy się przyrost wystąpień.
+        if (substr_count($content, '[REDACTED]') > substr_count($current, '[REDACTED]')) {
+            throw new OperationFailure('asm_file_redacted_value', 'Treść zawiera [REDACTED] w miejscu ukrytych haseł. Zmień sam fragment akcją file.patch.');
+        }
+        return $content;
     }
 
     public function verify(array $target, array $change): ?bool
@@ -183,8 +225,11 @@ final class FileResource
         }
         $content = file_get_contents($resolved);
         if ($this->mode === 'patch') {
-            return is_string($content) && substr_count($content, (string) ($change['new'] ?? ''))
-                >= (int) ($change['expected_occurrences'] ?? 1);
+            // Pusty new to usunięcie fragmentu: wtedy sprawdzamy, że old zniknął.
+            $new = (string) ($change['new'] ?? '');
+            return is_string($content) && ($new === ''
+                ? ($change['old'] ?? '') !== '' && substr_count($content, (string) $change['old']) === 0
+                : substr_count($content, $new) >= (int) ($change['expected_occurrences'] ?? 1));
         }
         return is_string($content) && hash_equals(hash('sha256', (string) ($change['content'] ?? '')), hash('sha256', $content));
     }
@@ -199,10 +244,15 @@ final class FileResource
             return;
         }
         $destination = (string) $snapshot['path'];
+        $moved = null;
         if ($this->mode === 'move') {
             $moved = $this->paths->resolve((string) ($snapshot['destination'] ?? ''), true);
-            if (! ($moved instanceof \WP_Error) && is_file($moved)) {
-                unlink($moved);
+            // Cofamy tylko własne przeniesienie: pod adresem docelowym leży plik z kopii, a źródła nie ma.
+            if (
+                $moved instanceof \WP_Error || ! is_file($moved) || file_exists($destination)
+                || ! hash_equals((string) ($snapshot['sha256'] ?? ''), (string) hash_file('sha256', $moved))
+            ) {
+                throw new OperationFailure('asm_file_move_rollback_refused', 'Stan plików nie odpowiada wykonanemu przeniesieniu. Niczego nie zmieniono.');
             }
         }
         $bytes = file_get_contents((string) $snapshot['backup_path']);
@@ -210,6 +260,9 @@ final class FileResource
             throw new OperationFailure('asm_file_backup_missing', 'Brakuje prywatnej kopii pliku.');
         }
         $this->atomicWrite($destination, $bytes, (int) $snapshot['permissions']);
+        if ($moved !== null) {
+            unlink($moved);
+        }
     }
 
     public function verifyRollback(array $target, array $snapshot): bool
@@ -237,13 +290,7 @@ final class FileResource
         if (! is_dir($directory) && ! mkdir($directory, 0755, true) && ! is_dir($directory)) {
             throw new OperationFailure('asm_file_directory_failed', 'Nie udało się utworzyć katalogu.');
         }
-        if (strtolower((string) pathinfo($path, PATHINFO_EXTENSION)) === 'php') {
-            try {
-                token_get_all($content, TOKEN_PARSE);
-            } catch (\ParseError $error) {
-                throw new OperationFailure('asm_php_syntax_error', $error->getMessage());
-            }
-        }
+        $this->assertPhpSyntax($path, $content);
         $temporary = tempnam($directory, '.asm-write-');
         if ($temporary === false || file_put_contents($temporary, $content, LOCK_EX) !== strlen($content)) {
             // Niepełny plik tymczasowy leżałby w katalogu publicznym.
@@ -259,6 +306,17 @@ final class FileResource
         }
         if (function_exists('opcache_invalidate')) {
             @opcache_invalidate($path, true);
+        }
+    }
+
+    private function assertPhpSyntax(string $path, string $content): void
+    {
+        if (strtolower((string) pathinfo($path, PATHINFO_EXTENSION)) === 'php') {
+            try {
+                token_get_all($content, TOKEN_PARSE);
+            } catch (\ParseError $error) {
+                throw new OperationFailure('asm_php_syntax_error', $error->getMessage());
+            }
         }
     }
 

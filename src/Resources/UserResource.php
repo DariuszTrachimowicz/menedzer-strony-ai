@@ -66,13 +66,57 @@ final class UserResource
         );
     }
 
+    /** Podgląd: te same odmowy pól co przy zapisie, zanim powstanie operacja. */
+    public function snapshotWithChange(array $target, array $change): array
+    {
+        $this->assertChange($change);
+        return $this->snapshot($target);
+    }
+
+    /** Nieznane albo niezmienialne pole to błąd, nie ciche pominięcie z wynikiem verified. */
+    private function assertChange(array $change): void
+    {
+        // Loginu istniejącego konta WordPress nie zmienia, więc user.update go nie przyjmuje.
+        $profile = array('user_email', 'user_url', 'display_name', 'nickname', 'first_name', 'last_name', 'description', 'role');
+        $fields = array(
+            'password' => array('user_pass'),
+            'delete' => array('reassign'),
+            'create' => array_merge(array('user_login', 'user_pass'), $profile),
+        )[$this->mode] ?? $profile;
+        $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $fields));
+        if ($unknown) {
+            throw new OperationFailure('asm_unsupported_field', 'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Dozwolone: ' . implode(', ', $fields) . '.');
+        }
+        if ($this->mode === 'delete') {
+            return;
+        }
+        if ($change === array()) {
+            throw new OperationFailure('asm_empty_change', 'Zmiana nie zawiera żadnego pola do zapisu.');
+        }
+        foreach ($change as $field => $value) {
+            if (! is_string($value)) {
+                throw new OperationFailure('asm_invalid_field', 'Pole ' . $field . ' musi być tekstem.');
+            }
+        }
+        foreach (array_intersect(array('user_login', 'user_pass'), $fields) as $field) {
+            if (($change[$field] ?? '') === '') {
+                throw new OperationFailure('asm_missing_field', 'Pole ' . $field . ' jest wymagane.');
+            }
+        }
+        // WordPress po cichu usuwa z loginu niedozwolone znaki: konto powstałoby pod inną nazwą niż w żądaniu.
+        if (isset($change['user_login']) && sanitize_user($change['user_login'], true) !== $change['user_login']) {
+            throw new OperationFailure('asm_user_invalid_login', 'Login zawiera znaki, których WordPress nie przyjmuje.');
+        }
+    }
+
     public function apply(array $target, array $change)
     {
+        $this->assertChange($change);
         $userId = (int) ($target['id'] ?? 0);
         $this->guardPrivileged($userId, $change);
         if ($this->mode === 'delete') {
             $reassign = isset($change['reassign']) ? (int) $change['reassign'] : 0;
-            if ($reassign <= 0 || $reassign === $userId) {
+            if ($reassign <= 0 || $reassign === $userId || get_userdata($reassign) === false) {
                 throw new OperationFailure(
                     'asm_user_reassign_required',
                     'Odwracalne usunięcie użytkownika wymaga innego konta do tymczasowego przypisania treści.'
@@ -87,14 +131,7 @@ final class UserResource
             return;
         }
 
-        // Zmiana hasła zmienia tylko hasło; zwykła edycja nie zmienia hasła.
-        $allowed = $this->mode === 'password'
-            ? array('user_pass')
-            : array('user_login', 'user_email', 'user_url', 'display_name', 'nickname', 'first_name', 'last_name', 'description', 'role');
-        if ($this->mode === 'create') {
-            $allowed[] = 'user_pass';
-        }
-        $fields = array_intersect_key($change, array_flip($allowed));
+        $fields = $change;
         if ($this->mode === 'create') {
             $result = wp_insert_user(wp_slash($fields));
         } else {
@@ -163,9 +200,10 @@ final class UserResource
     }
 
     /**
-     * Konta z uprawnieniem manage_options zostają poza zasięgiem AI: przejęty token nie może założyć
-     * administratora, zmienić hasła ani e-maila administratora, nadać roli administratora ani go usunąć.
-     * Takie zmiany robi się w panelu WordPressa.
+     * Akcje user.* nie ruszają kont z uprawnieniem manage_options: nie założą administratora, nie zmienią
+     * jego hasła, e-maila ani loginu, nie nadadzą tej roli i nie usuną takiego konta.
+     * To obrona w głąb przed pomyłką i wstrzykniętym poleceniem, nie granica pełnego dostępu:
+     * połączenie, które ma też pliki i SQL (file.write, database.execute), może ją obejść.
      */
     private function guardPrivileged(int $userId, array $change): void
     {
@@ -205,15 +243,33 @@ final class UserResource
         if (! $user) {
             return false;
         }
-        foreach (array('user_email', 'user_url', 'display_name') as $field) {
-            if (array_key_exists($field, $change) && (string) $user->{$field} !== (string) $change[$field]) {
+        // WordPress haszuje hasło z ukośnikami, tak jak przychodzi z formularza logowania.
+        if (isset($change['user_pass']) && ! wp_check_password(wp_slash((string) $change['user_pass']), (string) $user->user_pass, (int) $user->ID)) {
+            return false;
+        }
+        if (isset($change['user_login']) && (string) $user->user_login !== (string) $change['user_login']) {
+            return false;
+        }
+        foreach (array('user_email', 'user_url', 'display_name', 'nickname', 'first_name', 'last_name', 'description') as $field) {
+            if (! array_key_exists($field, $change)) {
+                continue;
+            }
+            $value = empty($change[$field]) ? '' : (string) $change[$field];
+            // Puste display_name i nickname WordPress zastępuje własną wartością.
+            if ($value === '' && in_array($field, array('display_name', 'nickname'), true)) {
+                continue;
+            }
+            // Ta sama normalizacja co w wp_insert_user: filtr pre_user_* na wartości z ukośnikami.
+            $expected = wp_unslash(apply_filters('pre_user_' . preg_replace('/^user_/', '', $field), wp_slash($value)));
+            if ((string) $user->{$field} !== (string) $expected) {
                 return false;
             }
         }
-        if (isset($change['role']) && ! in_array((string) $change['role'], (array) $user->roles, true)) {
-            return false;
+        if (! isset($change['role'])) {
+            return true;
         }
-        return true;
+        // Pusta rola zdejmuje wszystkie role.
+        return $change['role'] === '' ? (array) $user->roles === array() : in_array((string) $change['role'], (array) $user->roles, true);
     }
 
     public function rollback(array $target, array $snapshot): void

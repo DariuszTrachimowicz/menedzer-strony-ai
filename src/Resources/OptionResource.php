@@ -81,12 +81,76 @@ final class OptionResource
         );
     }
 
+    /** Podgląd: te same odmowy co przy zapisie, zanim powstanie operacja. */
+    public function snapshotWithChange(array $target, array $change): array
+    {
+        $this->assertChange((string) ($target['id'] ?? ''), $change);
+        return $this->snapshot($target);
+    }
+
+    /** Brak value nie może nadpisać opcji pustą wartością, a nieznane pole nie może zostać cicho pominięte. */
+    private function assertChange(string $name, array $change): void
+    {
+        $fields = $this->mode === 'delete' ? array() : array('value', 'autoload');
+        $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $fields));
+        if ($unknown) {
+            throw new OperationFailure('asm_unsupported_field', 'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Dozwolone: ' . implode(', ', $fields) . '.');
+        }
+        if ($this->mode !== 'delete' && ! array_key_exists('value', $change)) {
+            if ($this->mode !== 'update') {
+                throw new OperationFailure('asm_missing_field', 'Pole value jest wymagane.');
+            }
+            if (! array_key_exists('autoload', $change)) {
+                throw new OperationFailure('asm_empty_change', 'Zmiana nie zawiera żadnego pola do zapisu. Podaj value albo autoload.');
+            }
+        }
+        // rest_sanitize_boolean uznałby "no" i "off" za prawdę.
+        if (array_key_exists('autoload', $change) && ! is_bool($change['autoload'])) {
+            throw new OperationFailure('asm_invalid_autoload', 'Pole autoload przyjmuje wyłącznie true albo false.');
+        }
+        $this->guardProtected($name, $change);
+    }
+
+    /**
+     * Opcje dające przejęcie albo odcięcie strony zostają poza zasięgiem AI, tak jak konta administratorów.
+     * To obrona w głąb przed pomyłką i wstrzykniętym poleceniem: pełny dostęp obejmuje też pliki i SQL.
+     */
+    private function guardProtected(string $name, array $change): void
+    {
+        global $wpdb;
+        // Baza porównuje nazwy opcji bez rozróżniania wielkości liter i akcentów, więc liczy się też nazwa z bazy.
+        $stored = (string) $wpdb->get_var($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name = %s", $name));
+        foreach (array_unique(array(strtolower(trim($name)), strtolower($stored))) as $key) {
+            if ($key === 'default_role') {
+                if ($this->mode === 'delete' || ! array_key_exists('value', $change)) {
+                    continue;
+                }
+                $role = is_string($change['value']) ? get_role($change['value']) : null;
+                $caps = array('edit_posts', 'upload_files', 'manage_options', 'list_users', 'edit_users', 'promote_users', 'create_users', 'activate_plugins', 'install_plugins', 'edit_plugins', 'edit_themes', 'edit_files', 'unfiltered_html');
+                if ($role === null || array_filter($caps, array($role, 'has_cap'))) {
+                    throw new OperationFailure('asm_option_protected', 'Domyślną rolą nowych kont może być tylko istniejąca rola bez uprawnień redakcyjnych (np. subscriber, customer). Inną ustawia się w panelu WordPressa.');
+                }
+            } elseif (in_array($key, array('active_plugins', 'active_sitewide_plugins'), true)) {
+                throw new OperationFailure('asm_option_protected', 'Listy aktywnych wtyczek nie zmienia się przez opcję. Służą do tego akcje plugin.activate i plugin.deactivate.');
+            } elseif (in_array($key, array('template', 'stylesheet'), true)) {
+                throw new OperationFailure('asm_option_protected', 'Motywu nie zmienia się przez opcję. Służy do tego akcja theme.activate.');
+            } elseif (
+                in_array($key, array('siteurl', 'home', 'admin_email', 'new_admin_email'), true)
+                || substr($key, -10) === 'user_roles'
+                || preg_match('/^(?:_(?:site_)?transient_(?:timeout_)?)?asm_/', $key) === 1
+            ) {
+                throw new OperationFailure('asm_option_protected', 'Opcję ' . $key . ' zmienia się w panelu WordPressa, nie przez połączenie AI.');
+            }
+        }
+    }
+
     public function apply(array $target, array $change): void
     {
         $name = (string) ($target['id'] ?? '');
         if ($name === '') {
             throw new OperationFailure('asm_invalid_option', 'Brak nazwy opcji.');
         }
+        $this->assertChange($name, $change);
         if ($this->mode === 'delete') {
             delete_option($name);
             return;
@@ -95,12 +159,16 @@ final class OptionResource
         if ($this->mode === 'update' && self::containsRedacted($change['value'] ?? null)) {
             throw new OperationFailure('asm_option_redacted_value', 'Wartość zawiera [REDACTED]. Hasła w opcjach zmienia się akcją option.replace_secret.');
         }
-        $autoload = isset($change['autoload']) ? rest_sanitize_boolean($change['autoload']) : null;
-        $result = $autoload === null
-            ? update_option($name, $change['value'] ?? null)
-            : update_option($name, $change['value'] ?? null, $autoload);
-        if (! $result && get_option($name, new \stdClass()) != ($change['value'] ?? null)) {
-            throw new OperationFailure('asm_option_update_failed', 'Nie udało się zmienić opcji.');
+        if (array_key_exists('value', $change)) {
+            if (! update_option($name, $change['value']) && get_option($name, new \stdClass()) != $change['value']) {
+                throw new OperationFailure('asm_option_update_failed', 'Nie udało się zmienić opcji.');
+            }
+        } elseif (! $this->snapshot($target)['exists']) {
+            throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono opcji.');
+        }
+        // Osobno od wartości: update_option pomija autoload, gdy wartość się nie zmienia.
+        if (array_key_exists('autoload', $change)) {
+            wp_set_option_autoload($name, $change['autoload']);
         }
     }
 
@@ -124,7 +192,12 @@ final class OptionResource
         if ($this->mode === 'delete') {
             return ! $snapshot['exists'];
         }
-        return $snapshot['exists'] && $snapshot['value'] == ($change['value'] ?? null);
+        if (! $snapshot['exists'] || (array_key_exists('value', $change) && $snapshot['value'] != $change['value'])) {
+            return false;
+        }
+        // WordPress 6.6+ zapisuje on/off, starsze wiersze mają yes/no.
+        return ! array_key_exists('autoload', $change)
+            || in_array($snapshot['autoload'], $change['autoload'] ? array('on', 'yes') : array('off', 'no'), true);
     }
 
     public function rollback(array $target, array $snapshot): void
