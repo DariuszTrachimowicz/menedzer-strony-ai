@@ -229,6 +229,23 @@ foreach (wp_get_post_revisions($mixedId) as $revision) {
 $check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($mixedId) !== null, 'podgląd A, wykonanie B: rewizje autora B blokują cofnięcie utworzenia mimo znacznika');
 wp_delete_post($mixedId, true);
 
+// Stary REST, odwrotnie: podgląd utworzenia przygotowuje A, wykonuje B. A zmienia wpis i cofa zmianę (rewizje A
+// mają znacznik). Cofnięcie utworzenia przez B skasowałoby historię A, więc jest odmawiane; A też nie może
+// (skrót po utworzeniu zmierzył B), co jest odmową ostrożną.
+$preview = $engine->preview(array('action' => 'content.create', 'target' => array('type' => 'posts'), 'change' => array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Utworzenie A, wykonanie B', 'post_content' => 'wersja pierwsza')), $operatorA, true);
+wp_set_current_user($operatorB);
+$createdByB = $engine->execute($preview->id(), 'test-' . bin2hex(random_bytes(8)));
+$crossId = (int) ($createdByB->target()['id'] ?? 0);
+wp_set_current_user($operatorA);
+$ownChange = $run('content.update', array('type' => 'posts', 'id' => $crossId), array('post_content' => 'zmiana A'));
+$engine->rollback($ownChange->id());
+clean_post_cache($crossId);
+wp_set_current_user($operatorB);
+$refusedB = $fails(static fn() => $engine->rollback($preview->id()), 'asm_conflict');
+wp_set_current_user($operatorA);
+$check($createdByB->status() === 'verified' && $refusedB && get_post($crossId) !== null && count(wp_get_post_revisions($crossId)) > 0, 'utworzenie A wykonane przez B: B nie cofnie utworzenia, rewizje A zostają');
+wp_delete_post($crossId, true);
+
 // Błąd SQL przy odczycie powiązań przerywa pomiar: brak listy rewizji to nie „brak rewizji”.
 $created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Błąd odczytu', 'post_content' => 'wersja pierwsza'));
 $brokenId = (int) ($created->target()['id'] ?? 0);

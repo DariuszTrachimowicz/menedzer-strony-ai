@@ -302,12 +302,15 @@ final class OperationEngine
             };
             $snapshot['related_comments']=$read($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id));
             $snapshot['children']=$read($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d ORDER BY ID",$id));
-            $marks=$read($wpdb->prepare("SELECT m.post_id, m.meta_value, p.post_author FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID=m.post_id WHERE p.post_parent=%d AND p.post_type='revision' AND m.meta_key=%s",$id,self::REVISION_MARK));
+            $marks=$read($wpdb->prepare("SELECT m.post_id, m.meta_value, p.post_author FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID=m.post_id WHERE p.post_parent=%d AND p.post_type='revision' AND m.meta_key=%s ORDER BY m.post_id, m.meta_id",$id,self::REVISION_MARK));
             // Zmiana i jej cofnięcie zostawiają rewizje, a wpis jest ten sam. Z pomiaru wypada tylko rewizja z dowodem:
             // zapisała ją operacja na tym samym wpisie, tego samego operatora (który jest też autorem rewizji), zakończona
             // cofnięciem. Reszta historii (redaktorzy, inni operatorzy, autozapisy) zostaje i blokuje cofnięcie, które
             // skasowałoby ją razem z wpisem. Brak dowodu, także nieczytelna albo usunięta operacja, to rewizja w pomiarze.
-            $own=array(); $checked=array(); $actor=$operation->actorId();
+            // Pomiar (i cofnięcie) musi wykonywać sam operator operacji: w starym REST cudzą operację może wykonać
+            // albo cofnąć inny administrator, a wtedy rewizje autora operacji nie są jego.
+            $own=array(); $checked=array();
+            $actor=function_exists('get_current_user_id') && get_current_user_id()===$operation->actorId() ? $operation->actorId() : 0;
             foreach ($marks as $mark) {
                 $markId=(string)$mark['meta_value'];
                 if ($actor<=0 || $markId==='' || (int)$mark['post_author']!==$actor) { continue; }
