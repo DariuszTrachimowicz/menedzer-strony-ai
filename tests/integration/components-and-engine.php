@@ -145,7 +145,19 @@ foreach (array('create', 'update') as $mode) {
 $created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Łańcuch cofnięć', 'post_content' => 'wersja pierwsza'));
 $chainId = (int) ($created->target()['id'] ?? 0);
 $chainTarget = array('type' => 'posts', 'id' => $chainId);
+// Zagnieżdżony zapis innego wpisu w czasie operacji (jak robią to inne wtyczki): jego rewizja nie dostaje znacznika.
+$bystander = (int) wp_insert_post(array('post_status' => 'draft', 'post_title' => 'Postronny', 'post_content' => 'a'));
+$nested = static function ($savedId) use ($chainId, $bystander, &$nested): void {
+    if ((int) $savedId === $chainId) {
+        remove_action('save_post', $nested, 5);
+        wp_update_post(array('ID' => $bystander, 'post_content' => 'zmiana zagnieżdżona'));
+    }
+};
+add_action('save_post', $nested, 5);
 $updated = $run('content.update', $chainTarget, array('post_content' => 'wersja druga', 'post_title' => 'Łańcuch po zmianie'));
+$bystanderMarks = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND m.meta_key = '_asm_revision'", $bystander));
+$check(count(wp_get_post_revisions($bystander)) > 0 && $bystanderMarks === 0, 'łańcuch: rewizja innego wpisu zapisana w czasie operacji nie ma znacznika');
+wp_delete_post($bystander, true);
 $check($created->status() === 'verified' && $updated->status() === 'verified' && get_post($chainId)->post_content === 'wersja druga', 'łańcuch: utworzenie i zmiana verified');
 $engine->rollback($updated->id());
 clean_post_cache($chainId);
@@ -177,6 +189,28 @@ clean_post_cache($editedId);
 $check(get_post($editedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: treść jak po utworzeniu, w historii są jego rewizje');
 $check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($editedId) !== null && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: rewizje bez znacznika blokują cofnięcie utworzenia');
 wp_delete_post($editedId, true);
+
+// Dwóch operatorów połączenia AI: B zmienia wpis A i cofa zmianę. Rewizje B mają znacznik jego operacji,
+// więc A nie może cofnąć utworzenia (usunęłoby to historię B).
+$operatorA = get_current_user_id();
+$operatorB = (int) wp_insert_user(array('user_login' => 'asm-operator-b', 'user_pass' => wp_generate_password(), 'user_email' => 'operator-b@example.com', 'role' => 'administrator'));
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Wpis dwóch operatorów', 'post_content' => 'wersja pierwsza'));
+$sharedId = (int) ($created->target()['id'] ?? 0);
+wp_set_current_user($operatorB);
+$foreign = $run('content.update', array('type' => 'posts', 'id' => $sharedId), array('post_content' => 'wersja operatora B'));
+$engine->rollback($foreign->id());
+wp_set_current_user($operatorA);
+clean_post_cache($sharedId);
+$check($foreign->actorId() === $operatorB && get_post($sharedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($sharedId)) > 0, 'dwóch operatorów: zmiana B cofnięta, jego rewizje zostały');
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($sharedId) !== null && count(wp_get_post_revisions($sharedId)) > 0, 'dwóch operatorów: rewizje B blokują cofnięcie utworzenia przez A');
+// Podrobiony znacznik (nieistniejąca operacja) niczego nie odblokowuje.
+foreach (wp_get_post_revisions($sharedId) as $revision) {
+    update_metadata('post', (int) $revision->ID, '_asm_revision', 'nie-ma-takiej-operacji');
+}
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($sharedId) !== null, 'dwóch operatorów: znacznik bez operacji nie odblokowuje cofnięcia');
+wp_delete_post($sharedId, true);
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user($operatorB);
 
 // Długi slug: WordPress skraca podstawę, żeby sufiks zmieścił się w 200 znakach.
 $long = str_repeat('a', 200);

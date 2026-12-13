@@ -106,7 +106,7 @@ Wyniki narzędzi trafiają do aplikacji klienta i mogą być przetwarzane przez 
 
 = 2.10.2, 13 grudnia 2026 =
 
-* Utworzenie wpisu da się cofnąć także po jego zmianie i cofnięciu tej zmiany. Wcześniej blokowały to rewizje zapisane przez samą wtyczkę. Rewizje redaktorów nadal chronią wpis przed usunięciem.
+* Utworzenie wpisu da się cofnąć także po jego zmianie i cofnięciu tej zmiany. Wcześniej blokowały to rewizje zapisane przez samą operację. Rewizje redaktorów i innych operatorów nadal chronią wpis przed usunięciem.
 * Adres wpisu (slug) z sufiksem liczbowym, którego nie da się już potwierdzić, daje stan nieustalony zamiast błędu.
 * Ekran „Stan systemu” skanuje magazyn kopii najwyżej raz na 10 minut.
 
