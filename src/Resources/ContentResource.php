@@ -116,8 +116,21 @@ final class ContentResource
      * Podgląd i wykonanie: create i update nie przyjmują pól, których nie zapiszą.
      * Wcześniej pole meta w content.update znikało bez błędu, a weryfikacja zwracała verified.
      */
+    /**
+     * Rewizja i autozapis nie są celem zmian: WordPress kieruje część ich metadanych (np. przypisy) do wpisu nadrzędnego,
+     * więc zapis i cofnięcie zmieniłyby opublikowany wpis poza kopią i strażnikiem.
+     */
+    private function assertNotRevision(int $postId): void
+    {
+        $post = $postId > 0 ? get_post($postId) : null;
+        if ($this->mode !== 'create' && $this->mode !== 'delete' && $post && $post->post_type === 'revision') {
+            throw new OperationFailure('asm_unsupported_target', 'Rewizji ani autozapisu nie zmienia się przez połączenie AI. Zmień wpis nadrzędny.');
+        }
+    }
+
     public function snapshotWithChange(array $target, array $change): array
     {
+        $this->assertNotRevision((int) ($target['id'] ?? 0));
         if ($this->mode === 'create' || $this->mode === 'update') {
             $this->assertSupportedChange($change);
         }
@@ -191,6 +204,7 @@ final class ContentResource
         }
 
         $postId = (int) ($target['id'] ?? 0);
+        $this->assertNotRevision($postId);
         if ($this->mode === 'delete') {
             if (! ($this->deleteForce($postId, $change) ? wp_delete_post($postId, true) : wp_trash_post($postId))) {
                 throw new OperationFailure('asm_content_delete_failed', 'Nie udało się usunąć wpisu.');
@@ -264,7 +278,7 @@ final class ContentResource
                     return $stored === '';
                 }
                 // Bez tytułu dającego slug rdzeń bierze identyfikator wpisu.
-                $slug = sanitize_title((string) $post->post_title) ?: (string) $post->ID;
+                $slug = (string) sanitize_title((string) $post->post_title, (string) $post->ID);
             }
             return $slug !== '' && ($stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1);
         }

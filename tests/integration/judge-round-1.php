@@ -69,6 +69,20 @@ if (@symlink($uploads . '/asm-nie-ma-takiego-pliku', $dangling)) {
     unlink($dangling);
 }
 
+// W-01: rewizja nie jest celem zmian, przypisy wpisu nadrzędnego zostają.
+$parentPost = (int) wp_insert_post(array('post_title' => 'Wpis z przypisami', 'post_content' => 'wersja 1', 'post_status' => 'publish'));
+wp_update_post(array('ID' => $parentPost, 'post_content' => 'wersja 2'));
+update_post_meta($parentPost, 'footnotes', 'aktualne przypisy');
+$revisions = wp_get_post_revisions($parentPost);
+$revisionId = $revisions ? (int) array_key_first($revisions) : 0;
+foreach (array('update' => array('meta' => array('footnotes' => 'aktualne przypisy')), 'meta' => array('meta_key' => 'footnotes', 'value' => 'x'), 'replace' => array('field' => 'post_content', 'old' => 'wersja', 'new' => 'x')) as $contentMode => $contentChange) {
+    $content = new ASM\Resources\ContentResource($contentMode);
+    $revisionTarget = array('type' => 'posts', 'id' => $revisionId);
+    $check($revisionId > 0 && $fails(fn() => $content->snapshotWithChange($revisionTarget, $contentChange), 'asm_unsupported_target') && $fails(fn() => $content->apply($revisionTarget, $contentChange), 'asm_unsupported_target'), 'W-01: content.' . $contentMode . ' na rewizji odrzucone');
+}
+$check(get_post_meta($parentPost, 'footnotes', true) === 'aktualne przypisy', 'W-01: przypisy wpisu nadrzędnego bez zmian');
+wp_delete_post($parentPost, true);
+
 // R-07: pierwsza pozycja z kolejnością 0 nie przeskakuje na koniec po zmianie samego tytułu.
 $menuId = (int) wp_create_nav_menu('Menu sędziego ' . bin2hex(random_bytes(3)));
 $first = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-title' => 'Pierwsza', 'menu-item-url' => 'https://example.test/1', 'menu-item-status' => 'publish'));

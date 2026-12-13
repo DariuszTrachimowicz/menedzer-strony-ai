@@ -100,14 +100,17 @@ final class SearchService
             }
             $raw = \ASM\Resources\SecretDetector::isSecretName($text);
             // Bez nazwy sekretu w surowej treści nie ma jej też w żadnym kluczu: dekodowanie jest zbędne.
-            if (! $raw || $depth > 64 || strlen($text) > 1048576 || $text[0] === 'C') {
+            // Wyjątek: JSON może zapisać nazwę klucza sekwencją \u, której surowy tekst nie pokaże.
+            $raw = $raw || (! $serialized && strpos($text, '\\u') !== false && strlen($text) > 1048576);
+            $escaped = ! $serialized && strpos($text, '\\u') !== false;
+            if ((! $raw && ! $escaped) || $depth > 64 || strlen($text) > 1048576 || $text[0] === 'C') {
                 return $raw;
             }
             $decoded = $serialized
                 ? @unserialize($text, array('allowed_classes' => false, 'max_depth' => 64))
                 : json_decode($text, true, 64);
             if ($decoded === false || $decoded === null) {
-                return true;
+                return $raw;
             }
             return self::nestedSecret($decoded, $depth + 1);
         }
