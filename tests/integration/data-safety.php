@@ -53,18 +53,18 @@ $delete->apply($fileTarget, array());
 $check(! file_exists($file) && $delete->verify($fileTarget, array()) === true, 'file.delete: plik usunięty i weryfikacja true');
 
 // 4. Cofnięcie opcji zachowuje autoload (WordPress 6.6+: on/off/auto).
-add_option('asm_test_autoload', 'stara', '', true);
-$autoloadBefore = (string) $wpdb->get_var("SELECT autoload FROM {$wpdb->options} WHERE option_name = 'asm_test_autoload'");
+add_option('test_asm_autoload', 'stara', '', true);
+$autoloadBefore = (string) $wpdb->get_var("SELECT autoload FROM {$wpdb->options} WHERE option_name = 'test_asm_autoload'");
 $option = new ASM\Resources\OptionResource('update');
-$optionSnapshot = $option->snapshot(array('id' => 'asm_test_autoload'));
-$option->apply(array('id' => 'asm_test_autoload'), array('value' => 'nowa'));
-$option->rollback(array('id' => 'asm_test_autoload'), $optionSnapshot);
-$autoloadAfter = (string) $wpdb->get_var("SELECT autoload FROM {$wpdb->options} WHERE option_name = 'asm_test_autoload'");
-wp_cache_delete('asm_test_autoload', 'options');
-$check(get_option('asm_test_autoload') === 'stara' && $autoloadAfter === $autoloadBefore, 'cofnięcie opcji: wartość i autoload „' . $autoloadBefore . '” bez zmian');
+$optionSnapshot = $option->snapshot(array('id' => 'test_asm_autoload'));
+$option->apply(array('id' => 'test_asm_autoload'), array('value' => 'nowa'));
+$option->rollback(array('id' => 'test_asm_autoload'), $optionSnapshot);
+$autoloadAfter = (string) $wpdb->get_var("SELECT autoload FROM {$wpdb->options} WHERE option_name = 'test_asm_autoload'");
+wp_cache_delete('test_asm_autoload', 'options');
+$check(get_option('test_asm_autoload') === 'stara' && $autoloadAfter === $autoloadBefore, 'cofnięcie opcji: wartość i autoload „' . $autoloadBefore . '” bez zmian');
 
 // 5. Zapis opcji z [REDACTED] (wartość z odczytu) nie kasuje hasła.
-$check($fails(static fn() => $option->apply(array('id' => 'asm_test_smtp'), array('value' => array('smtp' => array('pass' => '[REDACTED]')))), 'asm_option_redacted_value'), 'option.update odrzuca wartość z [REDACTED]');
+$check($fails(static fn() => $option->apply(array('id' => 'test_asm_smtp'), array('value' => array('smtp' => array('pass' => '[REDACTED]')))), 'asm_option_redacted_value'), 'option.update odrzuca wartość z [REDACTED]');
 
 // 6. Ukrywanie haseł działa też w opcjach złożonych.
 $public = ASM\Resources\SecretDetector::publicValue('wp_mail_smtp', array('smtp' => array('pass' => 'tajne', 'host' => 'smtp.example.test')));

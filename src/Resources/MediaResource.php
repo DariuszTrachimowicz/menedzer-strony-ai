@@ -48,6 +48,18 @@ final class MediaResource
 
     public function snapshot(array $target): array
     {
+        return $this->capture($target, array());
+    }
+
+    /** Podgląd: odmowa złych pól, zanim powstanie operacja, i kopia tylko tych plików, które akcja rusza. */
+    public function snapshotWithChange(array $target, array $change): array
+    {
+        $this->textFields($change);
+        return $this->capture($target, $change);
+    }
+
+    private function capture(array $target, array $change): array
+    {
         $attachmentId = (int) ($target['id'] ?? 0);
         $post = get_post($attachmentId);
         if ($this->mode === 'create' && (! $post || $post->post_type !== 'attachment')) {
@@ -58,14 +70,24 @@ final class MediaResource
         }
         $operationId = (string) ($target['_operation_id'] ?? 'snapshot-' . bin2hex(random_bytes(8)));
         $metadata = wp_get_attachment_metadata($attachmentId);
-        $files = $this->attachmentFiles($attachmentId, is_array($metadata) ? $metadata : array());
+        // media.update zmienia tylko wiersz i meta, media.crop jeden wariant: reszty plików nie kopiujemy.
+        $files = array();
+        if ($this->mode === 'crop' && is_string($change['size'] ?? null)) {
+            $files = array($this->sizeVariant($attachmentId, $change['size'])[0]);
+        } elseif ($this->mode !== 'update') {
+            $files = $this->attachmentFiles((string) get_attached_file($attachmentId, true), is_array($metadata) ? $metadata : array());
+        }
         $backups = array();
         foreach ($files as $path) {
             if (! is_file($path)) {
                 continue;
             }
             $relative = 'media/' . hash('sha256', $path) . '-' . basename($path);
-            $backupPath = $this->storage->store($operationId, $relative, (string) file_get_contents($path));
+            // Magazyn zakłada pusty plik, treść dochodzi przez copy(): duży plik nie przechodzi przez pamięć.
+            $backupPath = $this->storage->store($operationId, $relative, '');
+            if (! copy($path, $backupPath)) {
+                throw new OperationFailure('asm_media_backup_failed', 'Nie udało się zapisać kopii pliku załącznika.');
+            }
             $backups[] = array(
                 'original_path' => $path,
                 'backup_path' => $backupPath,
@@ -92,6 +114,7 @@ final class MediaResource
     public function applyWithSnapshot(array $target, array $change, array $snapshot)
     {
         $attachmentId = (int) ($target['id'] ?? 0);
+        $fields = $this->textFields($change);
         if ($this->mode === 'delete') {
             if (! wp_delete_attachment($attachmentId, true)) {
                 throw new OperationFailure('asm_media_delete_failed', 'Nie udało się usunąć załącznika.');
@@ -99,17 +122,7 @@ final class MediaResource
             return;
         }
         if ($this->mode === 'update') {
-            $fields = array_intersect_key($change, array_flip(array('post_title', 'post_excerpt', 'post_content')));
-            if ($fields !== array()) {
-                $fields['ID'] = $attachmentId;
-                $result = wp_update_post(wp_slash($fields), true);
-                if (is_wp_error($result)) {
-                    throw new OperationFailure($result->get_error_code(), $result->get_error_message());
-                }
-            }
-            if (array_key_exists('alt', $change)) {
-                update_post_meta($attachmentId, '_wp_attachment_image_alt', wp_slash((string) $change['alt']));
-            }
+            $this->applyTextFields($attachmentId, $fields);
             return;
         }
 
@@ -123,7 +136,7 @@ final class MediaResource
             throw new OperationFailure($resolved->get_error_code(), $resolved->get_error_message());
         }
         if ($this->mode === 'create') {
-            $createdId = $this->createAttachment($resolved, $change);
+            $createdId = $this->createAttachment($resolved, $change, $fields);
             return array('target' => array('id' => $createdId));
         }
         if ($this->mode !== 'replace') {
@@ -132,7 +145,7 @@ final class MediaResource
 
         try {
             $this->replaceFile($attachmentId, $resolved, $snapshot);
-            $this->applyTextFields($attachmentId, $change);
+            $this->applyTextFields($attachmentId, $fields);
         } catch (\Throwable $error) {
             if ($snapshot !== array()) {
                 $this->rollback($target, $snapshot);
@@ -148,16 +161,11 @@ final class MediaResource
     public function verify(array $target, array $change): ?bool
     {
         $attachmentId = (int) ($target['id'] ?? 0);
-        if ($this->mode === 'create') {
-            $post = get_post($attachmentId);
-            return $post !== null && $post->post_type === 'attachment';
+        if ($this->mode === 'create' || $this->mode === 'update') {
+            return $this->textFieldsSaved($attachmentId, $change);
         }
         if ($this->mode === 'delete') {
             return get_post($attachmentId) === null;
-        }
-        if ($this->mode === 'update') {
-            $post = get_post($attachmentId);
-            return $post !== null;
         }
         if ($this->mode === 'crop') {
             [$path, $variant] = $this->sizeVariant($attachmentId, (string) ($change['size'] ?? ''));
@@ -167,7 +175,26 @@ final class MediaResource
         $resolved = $this->staging->resolve((string) ($change['staging_token'] ?? ''));
         $file = get_attached_file($attachmentId, true);
         return is_array($resolved) && is_string($file) && is_file($file)
-            && hash_equals((string) $resolved['sha256'], (string) hash_file('sha256', $file));
+            && hash_equals((string) $resolved['sha256'], (string) hash_file('sha256', $file))
+            && $this->textFieldsSaved($attachmentId, $change);
+    }
+
+    /** Zapisane pola tekstowe kontra żądanie, po tej samej normalizacji, którą WordPress robi przy zapisie. */
+    private function textFieldsSaved(int $attachmentId, array $change): bool
+    {
+        $post = get_post($attachmentId);
+        if (! $post || $post->post_type !== 'attachment') {
+            return false;
+        }
+        foreach ($this->textFields($change) as $field => $value) {
+            $saved = $field === 'alt' ? get_post_meta($attachmentId, '_wp_attachment_image_alt', true) : $post->{$field};
+            $expected = $field === 'alt' ? $value : wp_unslash(sanitize_post_field($field, wp_slash($value), $attachmentId, 'db'));
+            // Baza bez utf8mb4 zapisuje emoji jako encje.
+            if (wp_encode_emoji((string) $saved) !== wp_encode_emoji((string) $expected)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function rollback(array $target, array $snapshot): void
@@ -180,12 +207,13 @@ final class MediaResource
             return;
         }
         $attachmentId = (int) ($target['id'] ?? $snapshot['post']['ID'] ?? 0);
-        $originalPaths = array();
+        // Lista plików sprzed zmiany pochodzi z kopii stanu: kopia plików obejmuje tylko te, które akcja ruszała.
+        $originalPaths = $this->attachmentFiles((string) ($snapshot['attached_file'] ?? ''), is_array($snapshot['metadata'] ?? null) ? $snapshot['metadata'] : array());
         foreach ((array) $snapshot['backups'] as $backup) {
             $originalPaths[] = (string) ($backup['original_path'] ?? '');
         }
         $currentMetadata = wp_get_attachment_metadata($attachmentId);
-        foreach ($this->attachmentFiles($attachmentId, is_array($currentMetadata) ? $currentMetadata : array()) as $currentPath) {
+        foreach ($this->attachmentFiles((string) get_attached_file($attachmentId, true), is_array($currentMetadata) ? $currentMetadata : array()) as $currentPath) {
             if (! in_array($currentPath, $originalPaths, true) && is_file($currentPath)) {
                 unlink($currentPath);
             }
@@ -355,7 +383,7 @@ final class MediaResource
         clean_post_cache($attachmentId);
     }
 
-    private function createAttachment(array $resolved, array $change): int
+    private function createAttachment(array $resolved, array $change, array $fields): int
     {
         if (! function_exists('media_handle_sideload')) {
             require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -369,34 +397,73 @@ final class MediaResource
         $result = media_handle_sideload(
             array('name' => (string) $resolved['name'], 'tmp_name' => $temporary),
             (int) ($change['parent_id'] ?? 0),
-            (string) ($change['description'] ?? '')
+            // Trzeci argument rdzenia to tytuł, nie opis: pola tekstowe idą razem z wierszem załącznika.
+            null,
+            wp_slash(array_diff_key($fields, array('alt' => true)))
         );
         if (is_wp_error($result)) {
             @unlink($temporary);
             throw new OperationFailure($result->get_error_code(), $result->get_error_message());
         }
+        if (isset($fields['alt'])) {
+            update_post_meta((int) $result, '_wp_attachment_image_alt', wp_slash($fields['alt']));
+        }
         return (int) $result;
     }
 
-    private function applyTextFields(int $attachmentId, array $change): void
+    /**
+     * Pola tekstowe pod nazwami z odczytu (title, caption, description) albo natywnymi, jako pola wpisu i alt.
+     * Nieznane pole to błąd, nie ciche pominięcie z wynikiem verified.
+     * @return array<string,string>
+     */
+    private function textFields(array $change): array
     {
-        $fields = array_intersect_key($change, array_flip(array('post_title', 'post_excerpt', 'post_content')));
-        if ($fields !== array()) {
-            $fields['ID'] = $attachmentId;
-            $updated = wp_update_post(wp_slash($fields), true);
+        // media.crop sprawdza swoje pola w cropSize.
+        if ($this->mode === 'crop') {
+            return array();
+        }
+        $names = array(
+            'title' => 'post_title', 'caption' => 'post_excerpt', 'description' => 'post_content',
+            'post_title' => 'post_title', 'post_excerpt' => 'post_excerpt', 'post_content' => 'post_content', 'alt' => 'alt',
+        );
+        $other = array('create' => array('staging_token', 'parent_id'), 'replace' => array('staging_token'))[$this->mode] ?? array();
+        $allowed = $this->mode === 'delete' ? array() : array_merge($other, array_keys($names));
+        $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $allowed));
+        if ($unknown) {
+            throw new OperationFailure('asm_unsupported_field', 'Nieobsługiwane pola: ' . implode(', ', $unknown) . '. Dozwolone: ' . implode(', ', $allowed) . '.');
+        }
+        $fields = array();
+        foreach (array_intersect_key($names, $change) as $name => $native) {
+            if (! is_string($change[$name]) || isset($fields[$native])) {
+                throw new OperationFailure('asm_invalid_field', 'Pole ' . $name . ' musi być tekstem i nie może powtarzać tego samego pola pod drugą nazwą.');
+            }
+            $fields[$native] = $change[$name];
+        }
+        if ($this->mode === 'update' && $fields === array()) {
+            throw new OperationFailure('asm_empty_change', 'Zmiana nie zawiera żadnego pola do zapisu.');
+        }
+        return $fields;
+    }
+
+    /** @param array<string,string> $fields Wynik textFields(). */
+    private function applyTextFields(int $attachmentId, array $fields): void
+    {
+        $post = array_diff_key($fields, array('alt' => true));
+        if ($post !== array()) {
+            $post['ID'] = $attachmentId;
+            $updated = wp_update_post(wp_slash($post), true);
             if (is_wp_error($updated)) {
                 throw new OperationFailure($updated->get_error_code(), $updated->get_error_message());
             }
         }
-        if (array_key_exists('alt', $change)) {
-            update_post_meta($attachmentId, '_wp_attachment_image_alt', wp_slash((string) $change['alt']));
+        if (isset($fields['alt'])) {
+            update_post_meta($attachmentId, '_wp_attachment_image_alt', wp_slash($fields['alt']));
         }
     }
 
-    private function attachmentFiles(int $attachmentId, array $metadata): array
+    private function attachmentFiles(string $main, array $metadata): array
     {
-        $main = get_attached_file($attachmentId, true);
-        if (! is_string($main) || $main === '') {
+        if ($main === '') {
             return array();
         }
         $files = array($main);
