@@ -115,15 +115,18 @@ $inner = serialize(array('host' => 'abcdef.pl', 'pwd' => 'tajne1'));
 $db->rows = array(
     array('v' => $inner),
     array('v' => serialize($inner)),
-    array('v' => 'C:5:"Klasa":20:{abcdef nieznane dane}'),
+    array('v' => 'C:5:"Klasa":20:{abcdef password dane}'),
     array('v' => 'O:5:"Klasa":1:{s:8:"password";s:6:"abcdef";}'),
     array('v' => '  {"smtp":{"host":"abcdef","api_key":"x"}}'),
     array('v' => 'a:2:{uszkodzone abcdef'),
     array('v' => '[{"elType":"widget","settings":{"title":"abcdef Polityka cookies i passion"}}]'),
     array('v' => serialize(array('tytul' => 'abcdef o sesjach i tokenach'))),
+    array('v' => '{"password":"abcdef", uszkodzony'),
+    array('v' => 's:99:"password abcdef'),
+    array('v' => json_encode(array('a' => array('b' => array('c' => array('d' => array('e' => array('f' => array('g' => array('h' => array('i' => array('j' => 'abcdef cookies')))))))))))),
 );
 $cases = array_column($search->search(array('database'), 'abcdef', array('query' => 'SELECT v FROM wp_x LIMIT 50')), 'redacted');
-assert($cases === array(true, true, true, true, true, true, false, false), 'U-01, U-02: ' . json_encode($cases));
+assert($cases === array(true, true, true, true, true, false, false, false, true, true, false), 'U-01, U-02, V-01, V-03: ' . json_encode($cases));
 
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.
 $transient = (object) array(

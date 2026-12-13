@@ -67,8 +67,8 @@ final class SearchService
 
                 // Hasła siedzą też w wartościach złożonych (np. wp_mail_smtp: smtp.pass): opcja, meta albo wiersz SQL
                 // z serializacją lub JSON-em i kluczem o nazwie sekretu nie pokazuje fragmentu treści.
-                $nested = ! in_array($record['resource_type'] ?? $area, array('post', 'file', 'comment', 'term'), true) && self::nestedSecret($content);
-                $secret = ! empty($record['secret']) || $nested;
+                $secret = ! empty($record['secret'])
+                    || (! in_array($record['resource_type'] ?? $area, array('post', 'file', 'comment', 'term'), true) && self::nestedSecret($content));
                 $results[] = array(
                     'resource_type' => (string) ($record['resource_type'] ?? $area),
                     'resource_id' => (string) ($record['resource_id'] ?? ''),
@@ -86,31 +86,35 @@ final class SearchService
 
     /**
      * Czy wartość złożona (serializacja, także podwójna, albo JSON) ma klucz o nazwie sekretu. Liczą się klucze,
-     * nie tekst: „Polityka cookies” w danych Elementora nie ukrywa wyniku. Struktura, której nie da się odczytać, jest ukrywana.
+     * nie tekst: „Polityka cookies” w danych Elementora nie ukrywa wyniku. Gdy struktury nie da się odczytać
+     * (uszkodzona, za duża, za głęboka, obiekt z własną serializacją), decyduje nazwa sekretu gdziekolwiek w surowej treści.
      * @param mixed $value
      */
     private static function nestedSecret($value, int $depth = 0): bool
     {
-        if ($depth > 8) {
-            return true;
-        }
         if (is_string($value)) {
             $text = trim($value);
-            if (preg_match('/^[aOCs]:\d+:/', $text) === 1) {
-                $decoded = @unserialize($text, array('allowed_classes' => false));
-                // Obiekt z własną serializacją (C:) i uszkodzona tablica albo obiekt: nie wiemy, co jest w środku.
-                if ($text[0] === 'C' || ($decoded === false && $text[0] !== 's')) {
-                    return true;
-                }
-                return $decoded !== false && self::nestedSecret($decoded, $depth + 1);
+            $serialized = preg_match('/^[aOCs]:\d+:/', $text) === 1;
+            if (! $serialized && ($text === '' || ($text[0] !== '{' && $text[0] !== '['))) {
+                return false;
             }
-            if ($text !== '' && ($text[0] === '{' || $text[0] === '[')) {
-                $decoded = json_decode($text, true);
-                return is_array($decoded) && self::nestedSecret($decoded, $depth + 1);
+            $raw = \ASM\Resources\SecretDetector::isSecretName($text);
+            // Bez nazwy sekretu w surowej treści nie ma jej też w żadnym kluczu: dekodowanie jest zbędne.
+            if (! $raw || $depth > 64 || strlen($text) > 1048576 || $text[0] === 'C') {
+                return $raw;
             }
-            return false;
+            $decoded = $serialized
+                ? @unserialize($text, array('allowed_classes' => false, 'max_depth' => 64))
+                : json_decode($text, true, 64);
+            if ($decoded === false || $decoded === null) {
+                return true;
+            }
+            return self::nestedSecret($decoded, $depth + 1);
         }
         if (is_array($value) || is_object($value)) {
+            if ($depth > 64) {
+                return true;
+            }
             foreach ((array) $value as $key => $item) {
                 if (\ASM\Resources\SecretDetector::isSecretName((string) $key) || self::nestedSecret($item, $depth + 1)) {
                     return true;

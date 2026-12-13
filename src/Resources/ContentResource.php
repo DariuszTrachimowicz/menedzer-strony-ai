@@ -243,7 +243,8 @@ final class ContentResource
      */
     public static function fieldMatches(object $post, string $key, $value): bool
     {
-        if ((string) $post->{$key} === (string) $value || self::matchesAsSaved($post, $key, (string) $value)) {
+        // Slug ma własne reguły (pusty, wyliczany z tytułu, sufiks): porównanie dosłowne by je ominęło.
+        if (($key !== 'post_name' && (string) $post->{$key} === (string) $value) || self::matchesAsSaved($post, $key, (string) $value)) {
             return true;
         }
         $scheduling = array('publish', 'future');
@@ -259,7 +260,11 @@ final class ContentResource
             $slug = sanitize_title($value);
             // Pusty slug WordPress wylicza z tytułu (szkic zostaje z pustym: to łapie porównanie dosłowne), zajęty dostaje sufiks liczbowy.
             if ($slug === '') {
-                $slug = in_array((string) $post->post_status, array('draft', 'pending', 'auto-draft'), true) ? '' : sanitize_title((string) $post->post_title);
+                if (in_array((string) $post->post_status, array('draft', 'pending', 'auto-draft'), true)) {
+                    return $stored === '';
+                }
+                // Bez tytułu dającego slug rdzeń bierze identyfikator wpisu.
+                $slug = sanitize_title((string) $post->post_title) ?: (string) $post->ID;
             }
             return $slug !== '' && ($stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1);
         }
@@ -498,12 +503,11 @@ final class ContentResource
             return;
         }
         foreach ($change['meta'] as $key => $value) {
-            if ($value === null) {
-                delete_post_meta($postId, (string) $key);
-            } else {
-                update_post_meta($postId, (string) $key, wp_slash($value));
-            }
-            $this->wrote = true;
+            // false to brak zmiany albo błąd: wtedy nic nie zapisano.
+            $done = $value === null
+                ? delete_post_meta($postId, (string) $key)
+                : update_post_meta($postId, (string) $key, wp_slash($value));
+            $this->wrote = $this->wrote || $done !== false;
         }
     }
 
