@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.6, 13 grudnia 2026
+
+- Updater::check: odpowiedź dla ekranu Aktualizacje zawiera `icons` (`assets/icon-128x128.png`, `assets/icon-256x256.png`, logo Digital Xperts) i `tested`. Wcześniej WordPress pokazywał tam szarą wtyczkę i zgodność „Nie sprawdzono”. Ikonę podaje zainstalowana wersja, więc widać ją od następnej aktualizacji po 2.9.6.
+- Wartość `tested` ma jedno źródło (`Updater::TESTED`) dla ekranu Aktualizacje i okna „Zobacz szczegóły”.
+
 ## 2.9.5, 12 grudnia 2026
 
 - ContentResource, `content.update`: zmiana `post_date` albo `post_date_gmt` idzie do `wp_update_post` z `edit_date`. Bez tego WordPress kasował datę szkicu, więc szkic planowany na przyszłość (`post_status` `future` albo `publish` z datą) publikował się od razu, a operacja kończyła się `asm_verification_failed`. Samo `post_date` uzupełnia `post_date_gmt` przez `get_gmt_from_date`.
