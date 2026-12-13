@@ -44,10 +44,12 @@ final class Policy {
         if ($c['scope'] === 'publish' && !user_can((int)$c['owner_id'], $object->cap->publish_posts)) { return self::error(); }
         if ($p['action'] === 'content.replace') {
             if (!self::closed($change,['field','old','new','content_hash','expected_occurrences'],['field','old','new','content_hash','expected_occurrences']) || !in_array($change['field'],['post_title','post_content','post_excerpt'],true) || !is_string($change['old']) || $change['old']==='' || !is_string($change['new']) || !is_string($change['content_hash']) || !preg_match('/^[a-f0-9]{64}$/D',$change['content_hash']) || !is_int($change['expected_occurrences']) || $change['expected_occurrences']<1 || $change['expected_occurrences']>1000) { return self::error('invalid',400); }
-            // ASM 2.0.1 nie może bezpiecznie zweryfikować pustego zamiennika (PHP substr_count).
-            if ($change['new']==='') { return self::error('invalid',400); }
-            if ($precondition && (!hash_equals($change['content_hash'],hash('sha256',$post->{$change['field']})) || substr_count($post->{$change['field']},$change['old']) !== $change['expected_occurrences'])) { return self::error('conflict',409); }
-            if (wp_kses_post($change['new']) !== $change['new']) { return self::error('invalid',400); }
+            if (!$precondition) { return $p; }
+            $before = $post->{$change['field']};
+            if (!hash_equals($change['content_hash'],hash('sha256',$before)) || substr_count($before,$change['old']) !== $change['expected_occurrences']) { return self::error('conflict',409); }
+            // Filtr na wyniku podmiany, nie na samym new: tekst bez znaczników wstawiony wewnątrz znacznika dodaje atrybut ze skryptem.
+            $after = str_replace($change['old'],$change['new'],$before);
+            if (wp_kses_post($after) !== $after) { return self::error('invalid',400,wp_kses_post($before)===$before ? 'Podmiana wprowadza niedozwolony kod.' : 'Wpis zawiera kod, którego to połączenie nie może edytować.'); }
             return $p;
         }
         $allowed = ['post_status','post_title','post_content','post_excerpt','post_name'];
@@ -56,8 +58,8 @@ final class Policy {
         if (!$change || !self::closed($change,$allowed)) { return self::error('invalid',400); }
         if ($create && (!isset($change['post_type'],$change['post_status']) || !in_array($change['post_type'],['post','page'],true))) { return self::error('invalid',400); }
         foreach ($change as $key=>$value) {
-            if (!is_string($value) || strlen($value)>131072) { return self::error('invalid',400); }
-            if (in_array($key,['post_content','post_excerpt','post_title'],true) && wp_kses_post($value)!==$value) { return self::error('invalid',400); }
+            if (!is_string($value) || strlen($value)>131072) { return self::error('invalid',400,'Pole '.$key.' musi być tekstem do 131072 bajtów.'); }
+            if (in_array($key,['post_content','post_excerpt','post_title'],true) && wp_kses_post($value)!==$value) { return self::error('invalid',400,'Pole '.$key.' zawiera kod, którego to połączenie nie może zapisać: niedozwolony znacznik lub atrybut, atrybut w apostrofach albo znak & lub < bez encji (zapisz &amp; i &lt;).'); }
         }
         if (isset($change['post_status']) && !in_array($change['post_status'], $c['scope']==='publish' ? ['draft','pending','publish','future','private'] : ['draft','pending'], true)) { return self::error(); }
         foreach (['post_date','post_date_gmt'] as $key) {
