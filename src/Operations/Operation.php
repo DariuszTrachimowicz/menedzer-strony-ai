@@ -18,6 +18,7 @@ final class Operation
     private bool $guardedRollback = false;
     private ?string $afterHash = null;
     private bool $rollbackSnapshotSafe = false;
+    private int $statusAt = 0;
 
     public function guardRollback(): void { $this->guardedRollback = true; }
     public function guardedRollback(): bool { return $this->guardedRollback; }
@@ -25,6 +26,7 @@ final class Operation
     public function setAfterHash(string $hash): void { $this->afterHash = $hash; }
     public function setRollbackSnapshotSafe(bool $safe): void { $this->rollbackSnapshotSafe = $safe; }
     public function rollbackSnapshotSafe(): bool { return $this->rollbackSnapshotSafe; }
+    public function statusAt(): int { return $this->statusAt; }
 
     public function __construct(
         string $id,
@@ -96,6 +98,7 @@ final class Operation
     {
         $this->status = $status;
         $this->errorCode = $errorCode;
+        $this->statusAt = time();
     }
 
     public function errorCode(): ?string
@@ -118,8 +121,9 @@ final class Operation
             'error_code' => $this->errorCode,
             'guarded_rollback' => $this->guardedRollback,
             'after_hash' => $this->afterHash,
+            'rollback_snapshot_safe' => $this->rollbackSnapshotSafe,
+            'status_at' => $this->statusAt,
         );
-        if ($this->guardedRollback) { $data['rollback_snapshot_safe'] = $this->rollbackSnapshotSafe; }
         return $data;
     }
 
@@ -143,6 +147,7 @@ final class Operation
         if (!empty($data['guarded_rollback'])) { $operation->guardRollback(); }
         if (isset($data['after_hash'])) { $operation->setAfterHash((string) $data['after_hash']); }
         $operation->setRollbackSnapshotSafe(!empty($data['rollback_snapshot_safe']));
+        $operation->statusAt = (int) ($data['status_at'] ?? 0);
 
         return $operation;
     }

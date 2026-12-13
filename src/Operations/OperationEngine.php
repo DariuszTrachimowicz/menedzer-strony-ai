@@ -8,6 +8,9 @@ use ASM\Storage\AuditStore;
 
 final class OperationEngine
 {
+    // Najdłuższa blokada zasobu (lockTtl) trwa 900 s: starsze „executing” oznacza proces, który zginął w trakcie.
+    public const STALE_EXECUTING_SECONDS = 900;
+
     private OperationRegistry $registry;
 
     /** @var object */
@@ -43,12 +46,11 @@ final class OperationEngine
             ? $handler->snapshotWithChange($snapshotTarget, (array) $request['change'])
             : $handler->snapshot($snapshotTarget);
         $preconditionHash = $guardedRollback ? self::guardedHash($snapshot, $target) : self::hash($snapshot);
-        $snapshotSafe = false;
+        $snapshotSafe = self::jsonRoundtripSafe($snapshot);
         if ($guardedRollback) {
             if (!self::jsonRoundtripSafe($request['change']) || !self::jsonRoundtripSafe($target)) {
                 throw new OperationFailure('asm_unpersistable_change', 'Zmiana nie zachowuje typu lub wartości po zapisie JSON.');
             }
-            $snapshotSafe = self::jsonRoundtripSafe($snapshot);
             // Keep the fingerprint of the actual state, but never persist a lossy
             // rollback snapshot (objects/binary strings cannot roundtrip this store).
             if (!$snapshotSafe) { $snapshot = []; }
@@ -63,7 +65,8 @@ final class OperationEngine
             $actorId
         );
 
-        if ($guardedRollback) { $operation->guardRollback(); $operation->setRollbackSnapshotSafe($snapshotSafe); }
+        if ($guardedRollback) { $operation->guardRollback(); }
+        $operation->setRollbackSnapshotSafe($snapshotSafe);
         $expectedHash = isset($request['expected']['hash'])
             ? (string) $request['expected']['hash']
             : '';
@@ -79,7 +82,8 @@ final class OperationEngine
     public function execute(string $operationId, string $idempotencyKey): Operation
     {
         $existingId = $this->store->operationIdForKey($idempotencyKey);
-        if ($existingId !== null) {
+        // Ten sam klucz i ta sama operacja idą dalej: podgląd, którego kopia stanu rzuciła błąd, da się ponowić.
+        if ($existingId !== null && $existingId !== $operationId) {
             return $this->requireOperation($existingId);
         }
 
@@ -136,6 +140,8 @@ final class OperationEngine
             $operation->setStatus('executing');
             $this->store->save($operation);
             $this->audit('operation.executing', $operation);
+            // Zerwane połączenie klienta nie może przerwać zapisu w połowie.
+            ignore_user_abort(true);
 
             try {
                 if (method_exists($handler, 'applyWithSnapshot')) {
@@ -154,9 +160,6 @@ final class OperationEngine
                 $verified = $handler->verify($operation->target(), $operation->change());
                 if ($verified === true) {
                     $operation->setStatus('verified');
-                    if ($operation->guardedRollback() && $operation->rollbackSnapshotSafe() && $this->canGuard($operation)) {
-                        $operation->setAfterHash($this->stateHash($operation));
-                    }
                 } elseif ($verified === false) {
                     $operation->setStatus('failed', 'asm_verification_failed');
                 } else {
@@ -166,6 +169,14 @@ final class OperationEngine
                 $operation->setStatus('failed', $error->operationCode());
             } catch (\Throwable $error) {
                 $operation->setStatus('failed', 'asm_execution_failed');
+            }
+            // Stan „po” mierzymy przy każdym wyniku: zapis mógł się wykonać, chociaż weryfikacja zawiodła.
+            if ($this->canGuard($operation) && $operation->rollbackSnapshotSafe()) {
+                try {
+                    $operation->setAfterHash($this->stateHash($operation));
+                } catch (\Throwable $error) {
+                    // Bez pomiaru cofnięcie zostaje niedostępne.
+                }
             }
 
             $this->store->save($operation);
@@ -181,58 +192,77 @@ final class OperationEngine
     public function reconcile(string $operationId): Operation
     {
         $operation = $this->requireOperation($operationId);
-        if ($operation->status() !== 'unknown') {
+        $interrupted = $operation->status() === 'executing'
+            && time() - $operation->statusAt() >= self::STALE_EXECUTING_SECONDS;
+        if ($operation->status() !== 'unknown' && ! $interrupted) {
             return $operation;
         }
 
-        $verified = $this->requireHandler($operation)->verify(
-            $operation->target(),
-            $operation->change()
-        );
+        // Tylko ponowna weryfikacja skutku: zapisu nie powtarzamy.
+        try {
+            $verified = $this->requireHandler($operation)->verify(
+                $operation->target(),
+                $operation->change()
+            );
+        } catch (\Throwable $error) {
+            $verified = null;
+        }
         if ($verified === true) {
             $operation->setStatus('verified');
         } elseif ($verified === false) {
-            $operation->setStatus('failed', 'asm_verification_failed');
+            $operation->setStatus('failed', $interrupted ? 'asm_execution_interrupted' : 'asm_verification_failed');
+        } elseif ($interrupted) {
+            $operation->setStatus('unknown', 'asm_execution_interrupted');
         }
 
-        $this->store->save($operation);
+        // Proces uznany za martwy mógł jednak skończyć: jego wynik ma pierwszeństwo.
+        if ($interrupted && method_exists($this->store, 'saveIfStatus')) {
+            if (! $this->store->saveIfStatus($operation, 'executing')) {
+                return $this->requireOperation($operationId);
+            }
+        } else {
+            $this->store->save($operation);
+        }
         $this->audit('operation.reconciled', $operation);
         return $operation;
     }
 
+    // Jeden strażnik dla MCP i starego REST: bez pomiaru albo po późniejszej zmianie zasobu kopii nie przywracamy.
     public function rollback(string $operationId): Operation
     {
         $operation = $this->requireOperation($operationId);
-        if ($operation->guardedRollback()) {
-            if (!$operation->rollbackSnapshotSafe() || !$this->canGuard($operation) || $operation->afterHash() === null || $operation->status() !== 'verified') {
-                throw new OperationFailure('asm_rollback_unavailable', 'Brak mierzalnego stanu do automatycznego cofnięcia tej operacji.');
-            }
-            $lockKey = $this->lockKey($operation);
-            if ($this->locks !== null && !$this->locks->acquire($lockKey, $operation->id(), $this->lockTtl($operation))) {
-                throw new OperationFailure('asm_resource_locked', 'Zasób jest zablokowany.');
-            }
-            try {
-                if (!hash_equals($operation->afterHash(), $this->stateHash($operation))) {
-                    throw new OperationFailure('asm_conflict', 'Zasób zmienił się. Zachowano późniejszą zmianę.');
-                }
-                return $this->restore($operation);
-            } finally {
-                if ($this->locks !== null) { $this->locks->release($lockKey, $operation->id()); }
-            }
-        }
-        // Operacja zatrzymana przed zmianą (blokada, klucz) nie ma czego cofać: przywrócenie kopii nadpisałoby późniejsze zmiany.
-        if ($operation->status() === 'failed' && in_array($operation->errorCode(), array('asm_resource_locked', 'asm_idempotency_conflict'), true)) {
-            throw new OperationFailure('asm_rollback_unavailable', 'Operacja nie została wykonana, więc nie ma czego cofać.');
+        if (! $this->rollbackAvailable($operation)) {
+            throw new OperationFailure('asm_rollback_unavailable', 'Brak mierzalnego stanu do automatycznego cofnięcia tej operacji.');
         }
         $lockKey = $this->lockKey($operation);
         if ($this->locks !== null && ! $this->locks->acquire($lockKey, $operation->id(), $this->lockTtl($operation))) {
             throw new OperationFailure('asm_resource_locked', 'Zasób jest zablokowany.');
         }
         try {
-            return $this->restore($this->requireOperation($operationId));
+            $operation = $this->requireOperation($operationId);
+            if (! $this->rollbackAvailable($operation)) {
+                throw new OperationFailure('asm_rollback_unavailable', 'Brak mierzalnego stanu do automatycznego cofnięcia tej operacji.');
+            }
+            if ($this->canGuard($operation) && ! hash_equals((string) $operation->afterHash(), $this->stateHash($operation))) {
+                throw new OperationFailure('asm_conflict', 'Zasób zmienił się. Zachowano późniejszą zmianę.');
+            }
+            return $this->restore($operation);
         } finally {
             if ($this->locks !== null) { $this->locks->release($lockKey, $operation->id()); }
         }
+    }
+
+    /** Cofnięcie tylko ze zmierzonym stanem „po”: także failed i unknown, jeśli zapis mógł się wykonać. */
+    public function rollbackAvailable(Operation $operation): bool
+    {
+        if (! in_array($operation->status(), array('verified', 'failed', 'unknown'), true)) {
+            return false;
+        }
+        // Terminy (tylko stary REST) pilnują konfliktu same: ich rollback() porównuje bieżący stan z zapisanym.
+        if (! $operation->guardedRollback() && in_array($operation->action(), array('term.create', 'post.category.move', 'post.tags.append', 'post.tags.remove'), true)) {
+            return ! ($operation->status() === 'failed' && in_array($operation->errorCode(), array('asm_resource_locked', 'asm_idempotency_conflict'), true));
+        }
+        return $operation->afterHash() !== null && $operation->rollbackSnapshotSafe() && $this->canGuard($operation);
     }
 
     private function canGuard(Operation $operation): bool
@@ -268,7 +298,7 @@ final class OperationEngine
         $operation->setStatus('rolling_back');
         $this->store->save($operation);
         $dateGuard = null;
-        if ($operation->guardedRollback() && isset($operation->snapshot()['post'])) {
+        if (isset($operation->snapshot()['post'])) {
             $post = $operation->snapshot()['post'];
             $dateGuard = static function ($fields, $postarr, $raw) use ($post) {
                 if ((int) ($raw['ID'] ?? 0) === (int) $post['ID']) {
@@ -339,7 +369,9 @@ final class OperationEngine
     {
         $target = $operation->target();
         $type = isset($target['type']) ? (string) $target['type'] : strtok($operation->action(), '.');
-        $id = isset($target['id']) ? (string) $target['id'] : hash('sha256', json_encode($target));
+        // Tworzenie nie ma jeszcze zasobu: wspólna blokada typu dawała drugiemu równoległemu utworzeniu trwałe failed.
+        $fallback = array_diff_key($target, array('type' => true)) === array() ? $operation->id() : hash('sha256', json_encode($target));
+        $id = isset($target['id']) ? (string) $target['id'] : $fallback;
         return $type . ':' . $id;
     }
 

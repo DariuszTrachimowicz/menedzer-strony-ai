@@ -58,6 +58,7 @@ final class ComponentResource
 
     public function get(string $id)
     {
+        $this->refresh();
         foreach ($this->list() as $item) {
             if ($item['id'] === $id) {
                 return $item;
@@ -97,22 +98,20 @@ final class ComponentResource
         );
     }
 
-    public function apply(array $target, array $change): void
+    public function apply(array $target, array $change): ?array
     {
         $id = (string) ($target['id'] ?? $change['slug'] ?? '');
         $this->loadAdministrationApi();
-        if ($this->type === 'plugin') {
-            $this->applyPlugin($id, $change);
-            return;
-        }
-        $this->applyTheme($id, $change);
+        $installed = $this->type === 'plugin' ? $this->applyPlugin($id, $change) : $this->applyTheme($id, $change);
+        // Po instalacji operacja dostaje prawdziwy identyfikator (wtyczka: katalog/plik.php): po nim działa verify.
+        return is_string($installed) && $installed !== '' ? array('target' => array('id' => $installed)) : null;
     }
 
     public function verify(array $target, array $change): ?bool
     {
         $id = (string) ($target['id'] ?? $change['slug'] ?? '');
         if ($this->action === 'install') {
-            return $this->get($id) instanceof \WP_Error ? null : true;
+            return $this->installedId($id) === null ? null : true;
         }
         $item = $this->get($id);
         if ($this->action === 'delete') {
@@ -203,31 +202,32 @@ final class ComponentResource
             && (bool) ($current['active'] ?? false) === (bool) ($snapshot['state']['active'] ?? false);
     }
 
-    private function applyPlugin(string $id, array $change): void
+    private function applyPlugin(string $id, array $change): ?string
     {
         if ($this->action === 'activate') {
             $result = activate_plugin($id, '', ! empty($change['network']));
             if (is_wp_error($result)) {
                 throw new OperationFailure($result->get_error_code(), $result->get_error_message());
             }
-            return;
+            return null;
         }
         if ($this->action === 'deactivate') {
             deactivate_plugins($id, false, ! empty($change['network']));
-            return;
+            return null;
         }
         if ($this->action === 'delete') {
             $result = delete_plugins(array($id));
             if (is_wp_error($result) || ! $result) {
                 throw new OperationFailure('asm_plugin_delete_failed', 'Nie udało się usunąć wtyczki.');
             }
-            return;
+            return null;
         }
         $upgrader = new \Plugin_Upgrader(new \Automatic_Upgrader_Skin());
         if ($this->action !== 'update') {
-            $result = $upgrader->install($this->repositoryDownload('plugin', (string) ($change['slug'] ?? $id)));
+            $slug = (string) ($change['slug'] ?? $id);
+            $result = $upgrader->install($this->repositoryDownload('plugin', $slug));
             $this->assertUpgrade($result, 'asm_plugin_upgrade_failed');
-            return;
+            return $upgrader->plugin_info() ?: $this->installedId($slug);
         }
         $network = is_multisite() && is_plugin_active_for_network($id);
         $wasActive = $network || is_plugin_active($id);
@@ -249,26 +249,56 @@ final class ComponentResource
                 throw new OperationFailure('asm_plugin_reactivation_failed', 'Wtyczka zaktualizowana, ale nie udało się jej ponownie włączyć: ' . $activated->get_error_message());
             }
         }
+        return null;
     }
 
-    private function applyTheme(string $id, array $change): void
+    private function applyTheme(string $id, array $change): ?string
     {
         if ($this->action === 'activate') {
             switch_theme($id);
-            return;
+            return null;
         }
         if ($this->action === 'delete') {
             $result = delete_theme($id);
             if (is_wp_error($result) || ! $result) {
                 throw new OperationFailure('asm_theme_delete_failed', 'Nie udało się usunąć motywu.');
             }
-            return;
+            return null;
         }
         $upgrader = new \Theme_Upgrader(new \Automatic_Upgrader_Skin());
         $result = $this->action === 'update'
             ? $upgrader->upgrade($id)
             : $upgrader->install($this->repositoryDownload('theme', (string) ($change['slug'] ?? $id)));
         $this->assertUpgrade($result, 'asm_theme_upgrade_failed');
+        $installed = $this->action === 'update' ? false : $upgrader->theme_info();
+        return $installed ? (string) $installed->get_stylesheet() : null;
+    }
+
+    // delete_plugins i delete_theme nie czyszczą pamięci listy: bez tego usunięty komponent dalej „istnieje”.
+    private function refresh(): void
+    {
+        if ($this->type !== 'plugin') {
+            wp_clean_themes_cache(false);
+            return;
+        }
+        if (! function_exists('wp_clean_plugins_cache')) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        wp_clean_plugins_cache(false);
+    }
+
+    // Instalacja po slugu: lista wtyczek zna tylko identyfikatory katalog/plik.php.
+    private function installedId(string $id): ?string
+    {
+        if (! ($this->get($id) instanceof \WP_Error)) {
+            return $id;
+        }
+        foreach ($this->type === 'plugin' ? $this->list() : array() as $item) {
+            if (dirname((string) $item['id']) === $id) {
+                return (string) $item['id'];
+            }
+        }
+        return null;
     }
 
     private function repositoryDownload(string $type, string $slug): string
