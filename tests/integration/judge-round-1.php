@@ -88,13 +88,20 @@ foreach (array(array(), array('force' => true)) as $deleteChange) {
 }
 $check(get_post($revisionId) !== null && ! metadata_exists('post', $parentPost, '_wp_trash_meta_time'), 'X-01: rewizja zostaje, wpis nadrzędny bez meta kosza');
 // X-02: content.create nie tworzy załącznika wskazującego istniejący plik.
-$existingFile = wp_upload_dir()['basedir'] . '/asm-test-istniejacy.txt';
+$existingName = 'asm-test-' . bin2hex(random_bytes(4)) . '.txt';
+$existingFile = wp_upload_dir()['basedir'] . '/' . $existingName;
 wp_mkdir_p(dirname($existingFile));
 file_put_contents($existingFile, 'plik biblioteki');
-$attachmentChange = array('post_type' => 'attachment', 'post_title' => 'Podstawiony', 'post_status' => 'draft', 'meta' => array('_wp_attached_file' => 'asm-test-istniejacy.txt'));
+$attachmentChange = array('post_type' => 'attachment', 'post_title' => 'Podstawiony', 'post_status' => 'draft', 'meta' => array('_wp_attached_file' => $existingName));
 $createContent = new ASM\Resources\ContentResource('create');
 $check($fails(fn() => $createContent->snapshotWithChange(array('type' => 'posts'), $attachmentChange), 'asm_unsupported_target') && $fails(fn() => $createContent->apply(array('type' => 'posts'), $attachmentChange), 'asm_unsupported_target') && is_file($existingFile), 'X-02: content.create typu attachment odrzucone, plik zostaje');
 $check($fails(fn() => (new ASM\Resources\ContentResource('update'))->apply(array('type' => 'posts', 'id' => $parentPost), array('post_type' => 'attachment')), 'asm_unsupported_target') && get_post_type($parentPost) === 'post', 'X-02: zmiana typu wpisu na attachment odrzucona');
+// Y-01: nazwa typu, którą WordPress znormalizowałby do attachment, też jest odrzucana, przed zapisem.
+$postsBefore = (int) wp_count_posts('attachment')->inherit;
+foreach (array('Attachment', 'ATTACHMENT', 'attach ment', ' revision') as $oddType) {
+    $check($fails(fn() => (new ASM\Resources\ContentResource('create'))->apply(array('type' => 'posts'), array('post_type' => $oddType, 'post_title' => 'Podstawiony', 'meta' => array('_wp_attached_file' => $existingName, 'footnotes' => array('x')))), 'asm_invalid_field'), 'Y-01: post_type „' . $oddType . '” odrzucony');
+}
+$check(is_file($existingFile) && (int) wp_count_posts('attachment')->inherit === $postsBefore, 'Y-01: plik zostaje, żaden załącznik nie powstał');
 unlink($existingFile);
 wp_delete_post($parentPost, true);
 

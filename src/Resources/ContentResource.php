@@ -198,7 +198,10 @@ final class ContentResource
                 $this->assignTerms((int) $result, $terms);
             } catch (\Throwable $error) {
                 // Operacja nie dostanie identyfikatora: bez sprzątania zostaje wpis sierota, a ponowienie tworzy duplikat.
-                wp_delete_post((int) $result, true);
+                // Załącznika nie kasujemy nigdy: jego usunięcie skasowałoby plik z dysku.
+                if (get_post_type((int) $result) !== 'attachment') {
+                    wp_delete_post((int) $result, true);
+                }
                 throw $error;
             }
             return array('target' => array('id' => (int) $result));
@@ -474,8 +477,15 @@ final class ContentResource
     private function assertSupportedChange(array $change): void
     {
         // Załącznik ma własne akcje media.* (usunięcie wpisu-załącznika kasuje plik z dysku), rewizje tworzy sam WordPress.
-        if (in_array($change['post_type'] ?? '', array('attachment', 'revision'), true)) {
-            throw new OperationFailure('asm_unsupported_target', 'Typu attachment ani revision nie ustawia się akcjami content.*. Pliki obsługują akcje media.*.');
+        if (array_key_exists('post_type', $change)) {
+            $type = $change['post_type'];
+            // WordPress sam normalizuje nazwę typu (sanitize_key): „Attachment” stałby się załącznikiem. Przyjmujemy tylko zapis kanoniczny.
+            if (! is_string($type) || $type !== preg_replace('/[^a-z0-9_\-]/', '', strtolower($type))) {
+                throw new OperationFailure('asm_invalid_field', 'Pole post_type musi być nazwą typu zapisaną małymi literami, bez spacji i znaków specjalnych.');
+            }
+            if ($type === 'attachment' || $type === 'revision') {
+                throw new OperationFailure('asm_unsupported_target', 'Typu attachment ani revision nie ustawia się akcjami content.*. Pliki obsługują akcje media.*.');
+            }
         }
         $allowed = array_merge($this->postFieldNames(), array('meta', 'terms'));
         $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $allowed));

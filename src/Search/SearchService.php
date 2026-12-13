@@ -100,9 +100,9 @@ final class SearchService
             }
             $raw = \ASM\Resources\SecretDetector::isSecretName($text);
             // Bez nazwy sekretu w surowej treści nie ma jej też w żadnym kluczu: dekodowanie jest zbędne.
-            // Wyjątek: JSON może zapisać nazwę klucza sekwencją \u, której surowy tekst nie pokaże.
-            $raw = $raw || (! $serialized && strpos($text, '\\u') !== false && strlen($text) > 1048576);
-            $escaped = ! $serialized && strpos($text, '\\u') !== false;
+            // Wyjątek: JSON (także zagnieżdżony w serializacji) może zapisać nazwę klucza sekwencją \u, której surowy tekst nie pokaże.
+            $escaped = strpos($text, '\\u') !== false;
+            $raw = $raw || ($escaped && strlen($text) > 1048576);
             if ((! $raw && ! $escaped) || $depth > 64 || strlen($text) > 1048576 || $text[0] === 'C') {
                 return $raw;
             }
