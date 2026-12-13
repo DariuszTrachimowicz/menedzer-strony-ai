@@ -46,7 +46,7 @@ final class NativeBridge {
             'wp_capabilities'=>['Sprawdza bieżące uprawnienia operatora.',[]],
             'wp_resource_list'=>['Lista natywnych zasobów. params przyjmuje filtry właściwe dla typu zasobu.',['type'=>$type,'params'=>$o]],
             'wp_resource_get'=>['Odczytuje natywny zasób z redakcją sekretów, metadanymi i taksonomiami.',['type'=>$type,'id'=>['type'=>['string','integer']]]],
-            'wp_search'=>['Szuka w natywnych obszarach ASM z filters.',['areas'=>['type'=>'array','items'=>$s],'needle'=>$s,'filters'=>$o]],
+            'wp_search'=>['Szuka w natywnych obszarach ASM z filters (limit do 1000, offset). Wiersz resource_type search_truncated oznacza, że wyników jest więcej: zawęź frazę albo pobierz kolejną stronę.',['areas'=>['type'=>'array','items'=>$s],'needle'=>$s,'filters'=>$o]],
             'wp_media_stage'=>['Pobiera obraz przez HTTPS do prywatnego stagingu. Token jest przypisany do tego połączenia.',['url'=>$s]],
             'wp_operation_preview'=>['Najpierw odczytaj zasób. Podgląd tworzy niezmienny plan ważny 24 godziny i nie zmienia strony; potem execute, po niejasnej odpowiedzi status.'.self::FIELDS,['action'=>['type'=>'string','enum'=>array_keys(self::ACTIONS)],'target'=>$o,'change'=>$o,'expected'=>$o,'verification'=>$o]],
             'wp_operation_execute'=>['Wykonuje własny podgląd raz. Po niejasnej odpowiedzi użyj status, bez nowego zapisu.',['operation_id'=>$s,'confirm'=>['type'=>'boolean','const'=>true],'idempotency_key'=>['type'=>'string','minLength'=>1,'maxLength'=>128]]],

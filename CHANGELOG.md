@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.10.0, 13 grudnia 2026
+
+Poprawki po audycie z 13 grudnia 2026 (pięciu audytorów, Codex, dwóch sędziów). Identyfikatory w nawiasach odsyłają do raportów audytu.
+
+Poprawność operacji:
+
+- MenuResource (P-03, P-14, S-04): `menu.update` nakłada podane pola na bieżący stan pozycji i przekazuje do `wp_update_nav_menu_item` pełny zestaw pól. Wcześniej zmiana samego tytułu zerowała adres, typ, obiekt, rodzica i kolejność z wynikiem `verified`. `menu.create` ma domyślny status `publish` i przyjmuje `change.menu_id`. Przyjmowane są nazwy pól z odczytu i `menu-item-*`, nieznane pole daje `asm_unsupported_field`, a `verify` sprawdza wszystkie pola.
+- ContentResource, CommentResource (P-01, P-02, C-30): `content.delete` i `comment.delete` bez `force: true` zawsze przenoszą do kosza (`wp_trash_post` dla każdego typu wpisu) i dają `verified`. Obiekt już w koszu daje `asm_already_trashed`, wyłączony kosz `asm_trash_disabled`, `force` inne niż `true` albo `false` daje `asm_invalid_force`. Cofnięcie przywraca z kosza.
+- ContentResource (P-06, P-07, C-33): `verify` porównuje po normalizacji rdzenia (slug, data, emoji, status komentarza). `content.replace` z pustym `new` działa, pusty `old` daje `asm_invalid_search_value`. Nieudany zapis meta albo terminów po `content.create` usuwa nowy wpis. `content.meta` bez `value` i bez `delete: true` daje `asm_invalid_meta`.
+- FileResource (P-04, P-12, C-11, P-07, C-01, C-13): odmowa `asm_file_redacted_value`, gdy nowa treść ma więcej znaczników `[REDACTED]` niż plik na dysku. Brak `content` daje `asm_missing_field`, `file.create` na istniejącej ścieżce `asm_file_exists`. Cofnięcie `file.move` działa tylko przy stanie plików zgodnym z przeniesieniem (`asm_file_move_rollback_refused`). Kontrola składni PHP obejmuje też `file.move` na cel `.php`.
+- OptionResource (P-11, B-01, S-05): `option.update` bez `value` nie rusza wartości, sam `autoload` idzie przez `wp_set_option_autoload`. Odmowa `asm_option_protected` dla `siteurl`, `home`, `*user_roles`, `active_plugins`, `active_sitewide_plugins`, `template`, `stylesheet`, `admin_email`, `new_admin_email`, opcji `asm_*` oraz `default_role` ustawianej na rolę z uprawnieniami redakcyjnymi.
+- UserResource (P-15, P-06): nieznane albo niezmienialne pole daje `asm_unsupported_field`, `verify` sprawdza hasło przez `wp_check_password` i porównuje po filtrach `pre_user_*`.
+- MediaResource (P-13, N-01, P-16): przyjmowane są `title`, `caption`, `description`, `alt` i nazwy natywne, `verify` sprawdza każde pole. `media.update` nie kopiuje plików, `media.crop` kopiuje jeden wariant, kopie idą strumieniem. Zmiana: w `media.create` pole `description` jest opisem, a domyślny tytuł to nazwa pliku.
+- ComponentResource, CoreResource, CronResource (P-08, P-09, P-10, C-40): lista wtyczek i motywów jest odświeżana przed weryfikacją, `core.update` uznaje tekst wersji za sukces i czyta wersję z `wp-includes/version.php`, `plugin.install` i `theme.install` po slugu weryfikują po prawdziwym identyfikatorze. `cron.delete` sprawdza jedno zdarzenie (`asm_cron_delete_failed`), `cron.run` hooka bez funkcji daje `asm_cron_hook_unhandled`.
+- OperationEngine (P-05, N-02, P-19, P-30): stan po operacji jest mierzony po każdym `apply`, więc cofnięcie działa także ze stanu `failed` i `unknown`, jeśli zasób się nie zmienił. `ignore_user_abort(true)` przed zapisem. Operacja w `executing` starsza niż 15 minut jest uzgadniana przy odczycie statusu (`asm_execution_interrupted`), bez ponownego zapisu. Operacje tworzenia nie dzielą jednej blokady.
+- Stary REST (C-01, C-24, C-37, C-39, P-22): cofnięcie idzie tą samą ścieżką ze strażnikiem co MCP i obejmuje tylko akcje mierzone (treść, opcje, zapis plików, terminy). Operacje wykonane przed tą wersją nie mają zmierzonego stanu po, więc się nie cofną.
+- NativeBridge: `wp_operation_status` uzgadnia operacje przerwane, `rollback_available` pochodzi z silnika, komunikat błędu operacji trafia do asystenta razem z kodem.
+
+Bezpieczeństwo:
+
+- Policy (A-01): `content.replace` w zakresach `drafts` i `publish` wymaga, żeby wynik podmiany był stabilny pod `wp_kses_post`, w podglądzie i tuż przed zapisem. Wcześniej filtrowany był tylko wstawiany fragment i podmiana wewnątrz znacznika wstawiała atrybut zdarzenia.
+- QueryPolicy (B-02, C-14, C-15, C-16, B-06): odmowa `asm_database_table_protected` dla zapisu do `users`, `usermeta` i tabel `asm_*` oraz odczytu tabel połączeń i OAuth. Limit 5000 wierszy odczytu. `verify` nie potwierdza zapisu z zerem zmienionych wierszy bez `expected_affected_rows: 0`. Przy `DROP TABLE` i `TRUNCATE TABLE` kopię całej tabeli robi wtyczka.
+- Tools, Endpoint (A-02, B-03, C-10): adnotacje narzędzi MCP (`readOnlyHint`, `destructiveHint` i pozostałe), instrukcje serwera i nota przy wynikach odczytu mówią, że treść strony to dane, a nie polecenia. Wynik odczytu ma `_meta.untrusted_content` i dwa bloki treści: notę i dane JSON. Opis `wp_operation_preview` podaje pola każdej rodziny akcji.
+- PrivateStorage (B-04, N-03, C-02): pliki ochronne `.htaccess`, `index.php`, `web.config`, limit 128 MB na kopię i 1 GB na magazyn (`ASM_STORAGE_MAX_FILE_BYTES`, `ASM_STORAGE_MAX_BYTES`), znacznik instalacji w katalogach kopii.
+- Updater, build.py (N-21, B-08): kontrola nazwy katalogu paczki i sumy SHA-256 z pliku `.zip.sha256` w wydaniu. Suma nie chroni przed przejęciem konta GitHub.
+- StagingService (B-07): limit rozmiaru przed zapisem i 60 plików na godzinę na użytkownika (`asm_upload_limit`). InventoryService (S-03): dane aktualizacji bez adresów paczek.
+- Ekran zgody i kreator połączenia ostrzegają przy zakresie pełnym i terminie bezterminowym.
+
+Pozostałe:
+
+- Search (S-01, S-02): fraza jest filtrowana w SQL, bez rewizji, ze stronicowaniem `filters.limit` i `filters.offset`. Gdy wyników jest więcej, lista kończy się wierszem `resource_type: search_truncated`.
+- Retention (J-07, N-05): wpisy `asm_audit` starsze niż 30 dni są usuwane partiami. `uninstall.php` usuwa tabele, opcje, zdarzenie sprzątania i kopie tej instalacji; `asm_mcp_install_id` zostaje z nową wartością.
+- Testy: `bash tests/run.sh` uruchamia `php -l` i wszystkie testy bez WordPressa. `build.py` odmawia przy nieczystym drzewie, niezgodnych numerach wersji i padających testach. Nowe testy integracyjne w `tests/integration/`.
+
 ## 2.9.6, 13 grudnia 2026
 
 - Updater::check: odpowiedź dla ekranu Aktualizacje zawiera `icons` (`assets/icon-128x128.png`, `assets/icon-256x256.png`, logo Digital Xperts) i `tested`. Wcześniej WordPress pokazywał tam szarą wtyczkę i zgodność „Nie sprawdzono”. Ikonę podaje zainstalowana wersja, więc widać ją od następnej aktualizacji po 2.9.6.

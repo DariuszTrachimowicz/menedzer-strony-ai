@@ -1,6 +1,6 @@
-# Menedżer Strony AI 2.9.6
+# Menedżer Strony AI 2.10.0
 
-Wtyczka udostępnia kontrolowane API do odczytu i zarządzania instalacją WordPressa. Każda zmiana przechodzi przez cztery etapy: preview, execute, verify i opcjonalny rollback.
+Wtyczka udostępnia kontrolowane API do odczytu i zarządzania instalacją WordPressa. Każda zmiana przechodzi przez etapy preview, execute i verify. Rollback jest dostępny dla części akcji: tworzenia i edycji treści, opcji oraz zapisu plików.
 
 ## Najważniejsze możliwości
 
@@ -33,11 +33,11 @@ Katalog nie może znajdować się wewnątrz `public_html`, `htdocs` ani innego d
 
 ## Połączenia AI
 
-W Ustawieniach otwórz Menedżer Strony AI. Główna ścieżka Claude wymaga skopiowania adresu i dodania go w Customize, Connectors, Add custom connector. Continue i Sign in now otwierają logowanie WordPressa oraz jawną zgodę. Wybierz zakres i termin. Nie kopiujesz tokenu ani klucza modelu. Połączono pojawia się po rzeczywistym użyciu.
+W menu kokpitu otwórz Menedżer Strony AI. Główna ścieżka Claude wymaga skopiowania adresu i dodania go w Customize, Connectors, Add custom connector. Continue i Sign in now otwierają logowanie WordPressa oraz jawną zgodę. Wybierz zakres i termin. Nie kopiujesz tokenu ani klucza modelu. Połączono pojawia się po rzeczywistym użyciu.
 
 MCP jest wewnętrznym modułem tej samej wtyczki, wymaga PHP 8.2 i HTTPS. Najniższy przetestowany zakres wydania to WordPress 7.1 / PHP 8.2. Zgodność natywnego fallbacku z WordPress 5.6 / PHP 7.4 nie została potwierdzona; zachowany warunek ładowania nie uruchamia modułu MCP na starszym PHP. Zakresy MCP obejmują publiczny odczyt, szkice, publikowanie i pełne zarządzanie stroną przez istniejący kontrakt asm/v2. Pełny zakres wymaga manage_options i asm_full_control oraz bieżących uprawnień konkretnej akcji. Uprawnienia sprawdzane są przy każdym żądaniu. Aktywacja nie nadaje pełnego dostępu automatycznie.
 
-Połączenie można cofnąć, usunąć lub zmienić termin na Bezterminowo albo Do dnia. Usunięcie odcina kolejne żądania i ukrywa wpis, zachowując historię zgodnie z retencją. Audyt i zakończone operacje MCP są przechowywane przez 30 dni. Operacje w toku lub z nieustalonym wynikiem pozostają do wyjaśnienia. Zmiana terminu nie przywraca zakończonego dostępu.
+Połączenie można cofnąć, usunąć lub zmienić termin na Bezterminowo albo Do dnia. Usunięcie odcina kolejne żądania i ukrywa wpis, zachowując historię zgodnie z retencją. Audyt (także dziennik natywnego API) i zakończone operacje są przechowywane przez 30 dni. Operacje w toku lub z nieustalonym wynikiem pozostają do wyjaśnienia. Zmiana terminu nie przywraca zakończonego dostępu.
 
 [Pomoc Claude](help/pl/claude-cloud.md), [cztery sposoby połączenia](help/pl/advanced.md), [aktualizacja i routing OAuth](help/pl/update.md). Manual Bearer, most stdio i konfiguracje CLI pozostają w pomocy zaawansowanej. Most Node jest w bridge/bridge.mjs.
 

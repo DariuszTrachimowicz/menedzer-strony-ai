@@ -4,11 +4,11 @@ Tags: ai, mcp, oauth, administration
 Requires at least: 7.1
 Requires PHP: 8.2
 Tested up to: 7.2
-Stable tag: 2.9.6
+Stable tag: 2.10.0
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Połącz WordPress z Claude i innymi asystentami AI. Decydujesz, co mogą czytać i zmieniać, a każdą zmianę możesz sprawdzić i cofnąć.
+Połącz WordPress z Claude i innymi asystentami AI. Decydujesz, co mogą czytać i zmieniać, każdą zmianę możesz sprawdzić, a większość zmian treści, ustawień i plików także cofnąć.
 
 == Description ==
 
@@ -21,8 +21,8 @@ Nie musisz już przeklejać tekstów między czatem a panelem WordPressa. Piszes
 * Łączysz stronę z Claude w kilka kliknięć: wklejasz adres, logujesz się do WordPressa i zatwierdzasz dostęp. Nie kopiujesz haseł ani kluczy.
 * Sam wybierasz zakres: odczyt publicznych treści, praca na szkicach, publikowanie albo pełne zarządzanie stroną. Ustalasz też, do kiedy zgoda obowiązuje.
 * Widzisz zmianę przed zapisem, bo asystent najpierw pokazuje, co zamierza zrobić. Po wykonaniu wtyczka sprawdza, czy wynik zgadza się z planem.
-* Możesz się wycofać. Przed zmianą powstaje kopia w prywatnym magazynie poza katalogiem publicznym, a zmiany treści, ustawień i plików da się z niej cofnąć.
-* W zakładce Historia sprawdzasz, które połączenie co zrobiło i z jakim wynikiem. Wpisy są przechowywane przez 30 dni.
+* Możesz się wycofać. Przed zmianą powstaje kopia w prywatnym magazynie poza katalogiem publicznym, a tworzenie i edycję treści, zmiany ustawień oraz zapis plików da się z niej cofnąć. Usunięć, przeniesień plików, zmian wtyczek, motywów, użytkowników i bazy wtyczka nie cofa automatycznie.
+* W zakładce Historia sprawdzasz, które połączenie co zrobiło i z jakim wynikiem. Wpisy historii są przechowywane przez 30 dni.
 * Każde połączenie odcinasz jednym przyciskiem. Możesz też cofnąć wszystkie naraz, na przykład po odtworzeniu strony z kopii.
 * Nie płacisz za dodatkowy klucz API. Asystent pracuje na Twoim koncie w aplikacji AI, a wtyczka nie wysyła telemetrii do autora.
 * Asystent zmienia popup i pasek informacyjny z osobnej wtyczki Digital Xperts Popup i potrafi ją zainstalować.
@@ -61,7 +61,7 @@ Opis produktu: https://d-x.pl/wtyczki/menedzer-strony-ai/
 == Installation ==
 
 1. Zrób kopię bazy danych i plików strony.
-2. W panelu WordPressa wybierz Wtyczki, Dodaj wtyczkę, Wyślij wtyczkę na serwer i wskaż plik `ai-site-manager-2.9.6.zip`. Przy aktualizacji wybierz zastąpienie obecnej wersji.
+2. W panelu WordPressa wybierz Wtyczki, Dodaj wtyczkę, Wyślij wtyczkę na serwer i wskaż plik `ai-site-manager-2.10.0.zip`. Przy aktualizacji wybierz zastąpienie obecnej wersji.
 3. W pliku `wp-config.php` ustaw stałą `ASM_PRIVATE_STORAGE` na katalog poza katalogiem publicznym. Przykład jest w pliku README.md.
 4. Otwórz Menedżer Strony AI w menu kokpitu, pod pozycją Kokpit. Nagłówek pokaże, czy HTTPS i magazyn kopii są gotowe.
 5. Skopiuj adres ze strony Start i dodaj połączenie w Claude. Zaloguj się do strony i zatwierdź wybrany zakres.
@@ -96,11 +96,31 @@ Pomoc lokalna: help/pl i ekran Pomoc. Nie przekazuj haseł, tokenów ani kodów 
 Wtyczka przechowuje właściciela, opis połączenia, zakres, termin, hashe poświadczeń i metadane operacji. Jawne tokeny i hasła nie są zapisywane w audycie. Natywne payloady operacji są szyfrowane, a kopie znajdują się w prywatnym magazynie.
 Jednorazowy kontekst zgody zapisuje wyłącznie hashe identyfikatora, sesji i parametrów żądania oraz właściciela i czas. Jest ważny 10 minut; wygasłe rekordy usuwa codzienny cleanup po dodatkowym 10-minutowym oknie.
 
-Audyt i zakończone operacje MCP są przechowywane przez 30 dni. Operacje w toku i z nieustalonym wynikiem pozostają do wyjaśnienia. Usunięte albo zakończone połączenie można wyczyścić po 90 dniach tylko bez powiązanych operacji. Aktywne bezterminowe połączenie nie podlega temu czyszczeniu. Odinstalowanie nie jest poleceniem usunięcia danych.
+Audyt (także dziennik natywnego API) i zakończone operacje są przechowywane przez 30 dni. Sprzątanie działa tylko przy włączonej wtyczce. Operacje w toku i z nieustalonym wynikiem pozostają do wyjaśnienia. Usunięte albo zakończone połączenie można wyczyścić po 90 dniach tylko bez powiązanych operacji. Aktywne bezterminowe połączenie nie podlega temu czyszczeniu. Odinstalowanie usuwa tabele wtyczki, jej opcje, zadanie sprzątania i kopie operacji tej instalacji. Dezaktywacja zachowuje dane.
+
+Wtyczka sprawdza nowe wydania w serwisie GitHub i stamtąd pobiera paczkę aktualizacji oraz plik z jej sumą kontrolną. Poza tym nie wysyła danych do autora.
 
 Wyniki narzędzi trafiają do aplikacji klienta i mogą być przetwarzane przez dostawcę modelu. Pobieranie dokumentów tożsamości jest ograniczone do dwóch oficjalnych adresów HTTPS Claude. Wtyczka nie wymaga kluczy dostawcy modelu i nie wysyła telemetrii do autora.
 
 == Changelog ==
+
+= 2.10.0, 13 grudnia 2026 =
+
+Wydanie po pełnym audycie wtyczki. Najważniejsze zmiany:
+
+* Zmiana pozycji menu nie kasuje już jej adresu, typu, rodzica i kolejności, gdy asystent poda tylko część pól. Nowa pozycja jest od razu widoczna w menu.
+* Usuwanie wpisów i komentarzy bez wyraźnego polecenia trwałego usunięcia zawsze przenosi je do kosza i jest poprawnie potwierdzane. Ponowienie nie kasuje już niczego na stałe.
+* Bezpieczeństwo: w połączeniach ograniczonych do szkiców i publikowania podmiana fragmentu treści jest filtrowana w całości, więc nie da się nią wstawić skryptu.
+* Wtyczka odmawia zapisu pliku, w którym hasła zostały zastąpione znacznikiem ukrycia, np. w wp-config.php. Wcześniej taki zapis mógł odciąć stronę od bazy.
+* Połączenie AI nie zmieni adresu strony, ról, listy aktywnych wtyczek, e-maila administratora ani własnych ustawień wtyczki przez opcje, a przez SQL nie zapisze do tabel użytkowników ani tabel wtyczki. Takie zmiany robi się w panelu WordPressa.
+* Operację zakończoną błędem po zapisie można cofnąć. Operacja przerwana w połowie, np. przez zerwane połączenie, dostaje po 15 minutach ustalony wynik.
+* Instalacja, usunięcie i aktualizacja wtyczek, motywów oraz WordPressa zwracają prawdziwy wynik. Wcześniej udane operacje bywały zgłaszane jako nieudane.
+* Zapis pliku bez treści, zmiana opcji bez wartości, zmiana hasła i opisów mediów z błędną nazwą pola kończą się czytelnym błędem. Wcześniej zapisywały pustą wartość albo nic nie robiły, a wynik był „potwierdzony”.
+* Wyszukiwarka przeszukuje całą stronę, a gdy wyników jest więcej, niż pokazuje, mówi o tym wprost. Wcześniej po cichu pomijała starsze wpisy.
+* Kopie zmian nie zapełnią serwera: zmiana opisu zdjęcia nie kopiuje już plików, a magazyn kopii ma limit 1 GB i pliki chroniące go przed dostępem z sieci.
+* Narzędzia są opisane dla asystenta jako czytające albo zmieniające stronę, a treść strony jest mu podawana jako dane, których poleceń nie wolno wykonywać. Ekran zgody ostrzega przy pełnym dostępie i połączeniu bezterminowym.
+* Aktualizacja sprawdza sumę kontrolną paczki i nazwę jej katalogu, zanim cokolwiek zmieni.
+* Historia starsza niż 30 dni jest usuwana także z dziennika natywnego API. Odinstalowanie usuwa tabele, ustawienia i kopie wtyczki.
 
 = 2.9.6, 13 grudnia 2026 =
 
@@ -248,6 +268,9 @@ Pełne zarządzanie przez MCP w istniejącym kontrakcie asm/v2, dynamiczne upraw
 * Neutralny popup i zachowanie istniejących ustawień przy aktualizacji.
 
 == Upgrade Notice ==
+
+= 2.10.0 =
+Wydanie po audycie bezpieczeństwa i poprawności. Zalecana aktualizacja. Pierwsze sprzątanie usunie historię natywnego API starszą niż 30 dni. Zmian wykonanych przed aktualizacją nie da się cofnąć z poziomu połączenia AI.
 
 = 2.2.0 =
 Istniejące tokeny zachowują zakres. Pełne zarządzanie wymaga nowego połączenia i jawnej zgody w aplikacji oraz uprawnienia ASM konta. Wykonaj kopię przed aktualizacją.

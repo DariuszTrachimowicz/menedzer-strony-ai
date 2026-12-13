@@ -4,7 +4,7 @@
 
 1. Pobierz stan przez `GET /asm/v2/operations/{id}`.
 2. Jeżeli operacja jest `verified`, `failed` albo `unknown`, wywołaj `POST /asm/v2/operations/{id}/rollback`.
-3. Oczekuj stanu `rolled_back`.
+3. Oczekuj stanu `rolled_back`. Cofnięcie wymaga zmierzonego stanu po operacji (od 2.10.0) i zasobu niezmienionego od jej zakończenia; inaczej zwraca `asm_rollback_unavailable` albo `asm_conflict`. Obejmuje tworzenie i edycję treści, opcje, zapis plików oraz terminy.
 4. Sprawdź zasób przez API i niezależnie na publicznej stronie.
 5. Jeżeli pojawi się `rollback_failed`, nie powtarzaj mutacji. Zachowaj prywatną kopię i przejdź do ręcznego odtworzenia.
 
@@ -21,7 +21,7 @@ Przy wycofaniu wydania 2.1.0 przywracaj wyłącznie pliki z kontrolą hash i kop
 
 ## Media i pliki
 
-Prywatne kopie zawierają plik główny i warianty mediów albo pełną treść pliku. Nie usuwaj katalogu wskazanego przez `ASM_PRIVATE_STORAGE`, dopóki wszystkie operacje nie mają potwierdzonego stanu końcowego.
+Prywatne kopie zawierają pliki mediów, które operacja zmienia (zastąpienie i usunięcie: plik główny i warianty, kadrowanie: jeden wariant, zmiana opisu: bez plików), albo pełną treść pliku. Cofnięcie przeniesienia pliku odmawia, gdy stan plików nie odpowiada przeniesieniu. Nie usuwaj katalogu wskazanego przez `ASM_PRIVATE_STORAGE`, dopóki wszystkie operacje nie mają potwierdzonego stanu końcowego.
 
 Trwale usunięte wpisy, powiązane komentarze, media i pozycje menu są odtwarzane z oryginalnymi ID oraz przechwyconymi metadanymi. Usunięcie użytkownika jest odwracalne tylko z wymaganym parametrem `reassign`, który podczas operacji chroni jego treści przed skasowaniem.
 

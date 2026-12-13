@@ -10,7 +10,7 @@ Najniższe przetestowane wersje tego wydania to WordPress 7.1 i PHP 8.2. Zgodno�
 
 Po odtworzeniu kopii cofnij wszystkie połączenia. Wycofanie plików nie cofa zmian bazy, treści ani decyzji o odwołaniu dostępu. Operacji niejasnych nie wykonuj ponownie.
 
-Dezaktywacja zachowuje dane i zatrzymuje sprzątanie: działa ono tylko przy włączonej wtyczce. Aktywność połączeń AI i zakończone operacje podlegają retencji 30 dni. Dziennik natywnego API (tabela asm_audit) nie jest czyszczony automatycznie. Operacje w toku i z nieustalonym wynikiem pozostają do wyjaśnienia. Usunięte albo zakończone połączenie może być usunięte po 90 dniach tylko bez powiązanych operacji. Aktywne bezterminowe połączenia pozostają.
+Dezaktywacja zachowuje dane i zatrzymuje sprzątanie: działa ono tylko przy włączonej wtyczce. Aktywność połączeń AI i zakończone operacje podlegają retencji 30 dni. Dziennik natywnego API obejmuje ta sama retencja 30 dni. Odinstalowanie usuwa tabele wtyczki, jej ustawienia i kopie operacji. Operacje w toku i z nieustalonym wynikiem pozostają do wyjaśnienia. Usunięte albo zakończone połączenie może być usunięte po 90 dniach tylko bez powiązanych operacji. Aktywne bezterminowe połączenia pozostają.
 
 Pakiet zawiera kod PHP, zasoby panelu, pomoc i most Node. Nie zawiera testów, logów, danych QA, zależności deweloperskich ani poświadczeń.
 
