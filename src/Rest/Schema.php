@@ -12,7 +12,7 @@ final class Schema
             'action' => self::stringArgument(true, 100),
             'target' => self::objectArgument(true),
             'expected' => self::objectArgument(true),
-            'change' => self::objectArgument(true),
+            'change' => self::objectArgument(true, true),
             'verification' => self::objectArgument(false),
         );
     }
@@ -96,7 +96,7 @@ final class Schema
         );
     }
 
-    private static function objectArgument(bool $required): array
+    private static function objectArgument(bool $required, bool $allowEmpty = false): array
     {
         return array(
             'required' => $required,
@@ -104,8 +104,9 @@ final class Schema
             'sanitize_callback' => static function ($value) {
                 return is_array($value) ? $value : array();
             },
-            'validate_callback' => static function ($value) use ($required): bool {
-                return is_array($value) && (! $required || $value !== array());
+            'validate_callback' => static function ($value) use ($required, $allowEmpty): bool {
+                // Akcje usuwania nie mają pól: puste change sprawdza zasób.
+                return is_array($value) && (! $required || $allowEmpty || $value !== array());
             },
         );
     }

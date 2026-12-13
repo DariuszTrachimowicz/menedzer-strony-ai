@@ -23,11 +23,11 @@ Przy wycofaniu wydania 2.1.0 przywracaj wyłącznie pliki z kontrolą hash i kop
 
 Prywatne kopie zawierają pliki mediów, które operacja zmienia (zastąpienie i usunięcie: plik główny i warianty, kadrowanie: jeden wariant, zmiana opisu: bez plików), albo pełną treść pliku. Cofnięcie przeniesienia pliku odmawia, gdy stan plików nie odpowiada przeniesieniu. Nie usuwaj katalogu wskazanego przez `ASM_PRIVATE_STORAGE`, dopóki wszystkie operacje nie mają potwierdzonego stanu końcowego.
 
-Trwale usunięte wpisy, powiązane komentarze, media i pozycje menu są odtwarzane z oryginalnymi ID oraz przechwyconymi metadanymi. Usunięcie użytkownika jest odwracalne tylko z wymaganym parametrem `reassign`, który podczas operacji chroni jego treści przed skasowaniem.
+Automatyczne cofnięcie przez MCP i REST nie obejmuje usunięć, mediów, menu, użytkowników, wtyczek, motywów, przeniesień plików ani SQL. Wpis i komentarz usunięty bez `force` leży w koszu WordPressa. Kopie tych operacji zostają w prywatnym magazynie przez 30 dni i służą do ręcznego odtworzenia. Usunięcie użytkownika wymaga parametru `reassign`, który chroni jego treści przed skasowaniem.
 
 ## Baza danych
 
-Rollback SQL wykonuje wyłącznie polecenia zatwierdzone podczas preview. Jeżeli nie można go zweryfikować, odtwórz wskazane tabele lub rekordy z backupu stagingowego albo hostingowego. Nie uruchamiaj ponownie tego samego SQL z nowym kluczem idempotencji.
+Operacji SQL wtyczka nie cofa automatycznie. Polecenia `rollback_sql` zatwierdzone podczas preview są zapisane w operacji do ręcznego użycia. Odtwórz wskazane tabele lub rekordy z backupu stagingowego albo hostingowego. Nie uruchamiaj ponownie tego samego SQL z nowym kluczem idempotencji.
 
 ## Rdzeń WordPressa
 

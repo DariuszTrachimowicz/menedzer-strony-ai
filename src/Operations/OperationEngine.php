@@ -142,6 +142,7 @@ final class OperationEngine
             $this->audit('operation.executing', $operation);
             // Zerwane połączenie klienta nie może przerwać zapisu w połowie.
             ignore_user_abort(true);
+            $applied = false;
 
             try {
                 if (method_exists($handler, 'applyWithSnapshot')) {
@@ -153,6 +154,7 @@ final class OperationEngine
                 } else {
                     $applyResult = $handler->apply($operation->target(), $operation->change());
                 }
+                $applied = true;
                 if (is_array($applyResult) && isset($applyResult['target']) && is_array($applyResult['target'])) {
                     $operation->setTarget(array_merge($operation->target(), $applyResult['target']));
                     $this->store->save($operation);
@@ -170,8 +172,10 @@ final class OperationEngine
             } catch (\Throwable $error) {
                 $operation->setStatus('failed', 'asm_execution_failed');
             }
-            // Stan „po” mierzymy przy każdym wyniku: zapis mógł się wykonać, chociaż weryfikacja zawiodła.
-            if ($this->canGuard($operation) && $operation->rollbackSnapshotSafe()) {
+            // Stan „po” mierzymy po zakończonym zapisie (także gdy weryfikacja zawiodła) i po błędzie w trakcie zapisu zasobu,
+            // który istniał. Gdy zasobu przed operacją nie było, a zapis się nie skończył (np. asm_file_exists), zmierzony
+            // stan może należeć do kogoś innego i cofnięcie skasowałoby cudze dane.
+            if (($applied || ($operation->snapshot()['exists'] ?? true) !== false) && $this->canGuard($operation) && $operation->rollbackSnapshotSafe()) {
                 try {
                     $operation->setAfterHash($this->stateHash($operation));
                 } catch (\Throwable $error) {
@@ -198,9 +202,13 @@ final class OperationEngine
             return $operation;
         }
 
-        // Tylko ponowna weryfikacja skutku: zapisu nie powtarzamy.
+        // Tylko ponowna weryfikacja skutku: zapisu nie powtarzamy. Część akcji nie zostawia śladu, który da się
+        // sprawdzić w innym żądaniu (liczba zmienionych wierszy, kadr o tych samych wymiarach): ich wynik zostaje nieustalony.
+        $change = $operation->change();
+        $noProof = in_array($operation->action(), array('database.execute', 'media.crop', 'cache.purge', 'cron.run'), true)
+            || (in_array($operation->action(), array('plugin.update', 'theme.update'), true) && empty($change['version']));
         try {
-            $verified = $this->requireHandler($operation)->verify(
+            $verified = $noProof ? null : $this->requireHandler($operation)->verify(
                 $operation->target(),
                 $operation->change()
             );

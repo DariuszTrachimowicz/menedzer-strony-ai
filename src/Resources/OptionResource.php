@@ -91,6 +91,10 @@ final class OptionResource
     /** Brak value nie może nadpisać opcji pustą wartością, a nieznane pole nie może zostać cicho pominięte. */
     private function assertChange(string $name, array $change): void
     {
+        // WordPress przycina nazwę opcji, kopia czyta ją dosłownie: inna nazwa w kopii niż w zapisie skasowałaby opcję przy cofnięciu.
+        if ($name === '' || $name !== trim($name)) {
+            throw new OperationFailure('asm_invalid_option', 'Nazwa opcji jest pusta albo ma spacje na początku lub końcu.');
+        }
         $fields = $this->mode === 'delete' ? array() : array('value', 'autoload');
         $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $fields));
         if ($unknown) {
@@ -120,6 +124,9 @@ final class OptionResource
         global $wpdb;
         // Baza porównuje nazwy opcji bez rozróżniania wielkości liter i akcentów, więc liczy się też nazwa z bazy.
         $stored = (string) $wpdb->get_var($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name = %s", $name));
+        if (! empty($wpdb->last_error)) {
+            throw new OperationFailure('asm_storage_failed', 'Nie można odczytać nazwy opcji z bazy.');
+        }
         foreach (array_unique(array(strtolower(trim($name)), strtolower($stored))) as $key) {
             if ($key === 'default_role') {
                 if ($this->mode === 'delete' || ! array_key_exists('value', $change)) {
@@ -135,7 +142,7 @@ final class OptionResource
             } elseif (in_array($key, array('template', 'stylesheet'), true)) {
                 throw new OperationFailure('asm_option_protected', 'Motywu nie zmienia się przez opcję. Służy do tego akcja theme.activate.');
             } elseif (
-                in_array($key, array('siteurl', 'home', 'admin_email', 'new_admin_email'), true)
+                in_array($key, array('siteurl', 'home', 'admin_email', 'new_admin_email', 'users_can_register', 'upload_path', 'upload_url_path', 'auto_update_plugins', 'auto_update_themes', 'auto_update_core_major', 'auto_update_core_minor', 'auto_update_core_dev', '_site_transient_update_plugins', '_site_transient_update_themes', '_site_transient_update_core'), true)
                 || substr($key, -10) === 'user_roles'
                 || preg_match('/^(?:_(?:site_)?transient_(?:timeout_)?)?asm_/', $key) === 1
             ) {

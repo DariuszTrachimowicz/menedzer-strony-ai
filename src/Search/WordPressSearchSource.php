@@ -10,6 +10,12 @@ final class WordPressSearchSource
 {
     private string $area;
     private bool $truncated = false;
+    private string $error = '';
+
+    public function error(): string
+    {
+        return $this->error;
+    }
 
     public function __construct(string $area)
     {
@@ -30,6 +36,7 @@ final class WordPressSearchSource
     {
         global $wpdb;
         $this->truncated = false;
+        $this->error = '';
         $limit = max(1, min(1000, (int) ($filters['limit'] ?? 500)));
         $offset = max(0, (int) ($filters['offset'] ?? 0));
         $like = '%' . $wpdb->esc_like($needle) . '%';
@@ -143,6 +150,9 @@ final class WordPressSearchSource
             $wpdb->prepare($sql . ' LIMIT %d OFFSET %d', array_merge($args, array($limit + 1, $offset))),
             ARRAY_A
         );
+        if (! empty($wpdb->last_error)) {
+            $this->error = 'błąd odczytu bazy';
+        }
         $this->truncated = count($rows) > $limit;
         return array_slice($rows, 0, $limit);
     }

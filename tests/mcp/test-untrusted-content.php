@@ -41,9 +41,9 @@ $GLOBALS['posts'] = [5 => fake_post(5, 'publish', $attack)];
 $GLOBALS['connection'] = ['id' => 'c1', 'owner_id' => 7, 'scope' => 'publicread'];
 $out = mcp('tools/call', ['name' => 'wp_resource_get', 'arguments' => (object) ['type' => 'posts', 'id' => 5]]);
 assert($out['isError'] === false && ($out['_meta']['untrusted_content'] ?? null) === true);
-assert(count($out['content']) === 2 && $out['content'][0]['text'] === Tools::UNTRUSTED_NOTE);
-assert(json_decode($out['content'][1]['text'], true) === ASM\MCP\Policy::dto($GLOBALS['posts'][5]), 'kształt danych bez zmian');
-assert(! str_contains($out['content'][0]['text'], $attack));
+assert(count($out['content']) === 2 && $out['content'][1]['text'] === Tools::UNTRUSTED_NOTE);
+assert(json_decode($out['content'][0]['text'], true) === ASM\MCP\Policy::dto($GLOBALS['posts'][5]), 'kształt danych bez zmian');
+assert(! str_contains($out['content'][1]['text'], $attack));
 
 // Błąd odczytu nie udaje danych ze strony.
 $denied = mcp('tools/call', ['name' => 'wp_resource_get', 'arguments' => (object) ['type' => 'posts', 'id' => 99]]);
@@ -55,8 +55,8 @@ $GLOBALS['connection'] = ['id' => 'c1', 'owner_id' => 7, 'scope' => 'full'];
 $GLOBALS['rest'] = ['items' => [['id' => 1, 'comment_content' => $attack]]];
 foreach (['wp_resource_list' => ['type' => 'comments'], 'wp_resource_get' => ['type' => 'comments', 'id' => 1], 'wp_search' => ['areas' => ['content'], 'needle' => 'x'], 'wp_inventory' => []] as $tool => $arguments) {
     $out = mcp('tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
-    assert($out['isError'] === false && ($out['_meta']['untrusted_content'] ?? null) === true && $out['content'][0]['text'] === Tools::UNTRUSTED_NOTE, $tool);
-    assert(json_decode($out['content'][1]['text'], true) === $GLOBALS['rest'], $tool . ' dane bez zmian');
+    assert($out['isError'] === false && ($out['_meta']['untrusted_content'] ?? null) === true && $out['content'][1]['text'] === Tools::UNTRUSTED_NOTE, $tool);
+    assert(json_decode($out['content'][0]['text'], true) === $GLOBALS['rest'], $tool . ' dane bez zmian');
 }
 // Narzędzia bez treści strony nie dostają noty.
 $out = mcp('tools/call', ['name' => 'wp_capabilities', 'arguments' => (object) []]);

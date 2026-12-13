@@ -27,14 +27,27 @@ final class SearchService
         }
 
         $results = array();
+        $markers = array();
         foreach ($areas as $area) {
             if (! isset($this->sources[$area])) {
                 continue;
             }
             $records = $this->sources[$area]->records($filters, $needle);
-            // Obcięcie jest jawnym wierszem wyniku: bez niego „podmień wszędzie” pomija resztę po cichu.
+            // Błąd źródła nie może wyglądać jak brak wyników.
+            if (method_exists($this->sources[$area], 'error') && $this->sources[$area]->error() !== '') {
+                $markers[] = array(
+                    'resource_type' => 'search_error',
+                    'resource_id' => (string) $area,
+                    'path' => '',
+                    'context' => 'Wyszukiwanie w obszarze „' . $area . '” nie wykonało się: ' . $this->sources[$area]->error(),
+                    'occurrences' => 0,
+                    'content_hash' => '',
+                    'redacted' => false,
+                );
+            }
+            // Obcięcie jest jawnym wierszem na końcu wyniku: bez niego „podmień wszędzie” pomija resztę po cichu.
             if (method_exists($this->sources[$area], 'truncated') && $this->sources[$area]->truncated()) {
-                $results[] = array(
+                $markers[] = array(
                     'resource_type' => 'search_truncated',
                     'resource_id' => (string) $area,
                     'path' => '',
@@ -65,7 +78,7 @@ final class SearchService
             }
         }
 
-        return $results;
+        return array_merge($results, $markers);
     }
 
     private function occurrences(string $content, string $needle): int

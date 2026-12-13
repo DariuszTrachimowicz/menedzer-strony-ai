@@ -191,7 +191,7 @@ $before = $GLOBALS['options'];
 // 7. Opcje chronione: odmowa w podglądzie i przy zapisie, dla zmiany, usunięcia i podmiany hasła.
 $protected = array('siteurl', 'home', 'active_plugins', 'active_sitewide_plugins', 'template', 'stylesheet', 'admin_email', 'new_admin_email',
     'wp_user_roles', 'wp_2_user_roles', 'asm_mcp_install_id', 'asm_schema_version', '_site_transient_asm_update_release', '_transient_timeout_asm_mcp_cimd_x',
-    'SiteURL', ' home ', 'sitéurl');
+    'SiteURL', 'sitéurl', 'users_can_register', 'upload_path', '_site_transient_update_plugins');
 foreach ($protected as $name) {
     fails(fn() => $update->snapshotWithChange($o($name), array('value' => 'x')), 'asm_option_protected');
     fails(fn() => $update->apply($o($name), array('value' => 'x')), 'asm_option_protected');

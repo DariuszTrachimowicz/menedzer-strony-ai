@@ -54,8 +54,9 @@ def main():
             # Na Windows samo „bash” z Pythona trafia w WSL z System32, dlatego bierzemy powłokę Gita.
             git_bash = os.path.normpath(os.path.join(subprocess.run(['git', '--exec-path'], capture_output=True, check=True).stdout.decode('utf-8').strip(), '..', '..', '..', 'bin', 'bash.exe'))
             bash = git_bash if os.path.isfile(git_bash) else bash
-        if subprocess.run([bash, 'tests/run.sh'], cwd=root).returncode != 0:
-            sys.exit('BŁĄD: tests/run.sh nie przechodzi. Paczka nie została zbudowana.')
+        # Wydanie wymaga także testu na prawdziwym wp_kses_post: ASM_WP_SRC wskazuje źródła WordPressa.
+        if subprocess.run([bash, 'tests/run.sh'], cwd=root, env=dict(os.environ, ASM_STRICT='1')).returncode != 0:
+            sys.exit('BŁĄD: tests/run.sh nie przechodzi albo pomija test (ustaw ASM_WP_SRC na katalog src WordPressa). Paczka nie została zbudowana.')
 
     os.makedirs(args.out, exist_ok=True)
     out = os.path.join(args.out, f'ai-site-manager-{version}.zip')

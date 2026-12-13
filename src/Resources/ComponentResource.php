@@ -77,6 +77,15 @@ final class ComponentResource
         if (! file_exists($path)) {
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono plików komponentu.');
         }
+        // Tylko dokładny identyfikator z listy: delete_plugins usuwa cały katalog wyliczony z podanej ścieżki.
+        $current = $this->get($id);
+        if ($current instanceof \WP_Error) {
+            throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono komponentu o tym identyfikatorze. Podaj id z listy (wtyczka: katalog/plik.php).');
+        }
+        // Usunięcie uruchamia uninstall.php, czyli kasuje tabele i kopie w trakcie własnej operacji.
+        if ($this->type === 'plugin' && in_array($this->action, array('delete', 'deactivate'), true) && $id === plugin_basename(ASM_PLUGIN_FILE)) {
+            throw new OperationFailure('asm_component_protected', 'Menedżera Strony AI nie wyłącza się ani nie usuwa przez połączenie AI. Zrób to w panelu WordPressa.');
+        }
         $singleFile = ! is_dir($path);
         $snapshot = ! $singleFile
             ? DirectorySnapshot::capture($path)
@@ -87,14 +96,13 @@ final class ComponentResource
             'components/' . $this->type . '-' . hash('sha256', $id) . '.json',
             (string) json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
         );
-        $current = $this->get($id);
         return array(
             'exists' => true,
             'id' => $id,
             'path' => $path,
             'backup_path' => $backup,
             'single_file' => $singleFile,
-            'state' => $current instanceof \WP_Error ? array() : $current,
+            'state' => $current,
         );
     }
 

@@ -62,12 +62,12 @@ final class StagingService
             );
         }
         if (function_exists('get_transient') && function_exists('get_current_user_id')) {
-            $key = 'asm_staged_' . get_current_user_id();
+            $key = 'asm_staged_' . get_current_user_id() . '_' . intdiv(time(), 3600);
             $count = (int) get_transient($key);
             if ($count >= self::MAX_PER_HOUR) {
                 return new \WP_Error('asm_upload_limit', 'Przekroczono limit plików w poczekalni (' . self::MAX_PER_HOUR . ' na godzinę). Spróbuj później.', array('status' => 429));
             }
-            // shortcut: licznik w transiencie, okno liczone od ostatniego pliku i bez blokady; rozbudować, gdy poczekalnia dostanie własną tabelę.
+            // shortcut: licznik w transiencie na godzinę zegarową, liczy próby i nie ma blokady; rozbudować, gdy poczekalnia dostanie własną tabelę.
             set_transient($key, $count + 1, 3600);
         }
         $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', basename($name));

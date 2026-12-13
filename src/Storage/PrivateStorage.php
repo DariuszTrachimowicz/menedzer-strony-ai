@@ -40,8 +40,9 @@ final class PrivateStorage
 
         $rootPrefix = rtrim($this->normalize($resolvedRoot), '/') . '/';
         $documentPrefix = rtrim($this->normalize($resolvedDocumentRoot), '/') . '/';
-        if (strpos($rootPrefix, $documentPrefix) === 0) {
-            throw new \RuntimeException('ASM_PRIVATE_STORAGE musi znajdować się poza katalogiem publicznym.');
+        // Także odwrotnie: magazyn obejmujący stronę dostałby plik .htaccess z zakazem dostępu, a sprzątanie widziałoby cudze katalogi.
+        if (strpos($rootPrefix, $documentPrefix) === 0 || strpos($documentPrefix, $rootPrefix) === 0) {
+            throw new \RuntimeException('ASM_PRIVATE_STORAGE musi być osobnym katalogiem poza katalogiem publicznym.');
         }
 
         $this->root = rtrim($resolvedRoot, DIRECTORY_SEPARATOR);
@@ -88,10 +89,16 @@ final class PrivateStorage
         if (array_diff((array) scandir($this->root), array('.', '..'), array_keys(self::GUARDS)) !== array()) {
             return;
         }
-        foreach (array_keys(self::GUARDS) as $name) {
-            @unlink($this->root . DIRECTORY_SEPARATOR . $name);
+        // Tylko pliki ochronne o naszej treści; ręcznie wskazany katalog zostaje.
+        foreach (self::GUARDS as $name => $content) {
+            $path = $this->root . DIRECTORY_SEPARATOR . $name;
+            if (is_file($path) && file_get_contents($path) === $content) {
+                @unlink($path);
+            }
         }
-        @rmdir($this->root);
+        if (! defined('ASM_PRIVATE_STORAGE')) {
+            @rmdir($this->root);
+        }
     }
 
     /** @param callable(string):bool $write Zapisuje treść do pliku tymczasowego. */
@@ -105,7 +112,10 @@ final class PrivateStorage
         if ($size > $fileLimit) {
             throw new OperationFailure('asm_storage_file_too_large', sprintf('Kopia ma %d MB, a limit jednej kopii to %d MB (stała ASM_STORAGE_MAX_FILE_BYTES). Operacja nie została wykonana.', (int) ceil($size / 1048576), (int) floor($fileLimit / 1048576)));
         }
-        if ($this->usage() + $size > $totalLimit) {
+        // Ponowny zapis tej samej kopii (podgląd, potem wykonanie) zastępuje plik, więc liczy się tylko przyrost.
+        $existing = $this->root . DIRECTORY_SEPARATOR . $operationId . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, ltrim($relativeName, './'));
+        $replaced = is_file($existing) ? (int) filesize($existing) : 0;
+        if ($this->usage() + $size - $replaced > $totalLimit) {
             throw new OperationFailure('asm_storage_full', sprintf('Magazyn kopii przekroczyłby limit %d MB (stała ASM_STORAGE_MAX_BYTES). Kopie starsze niż 30 dni znikają same. Operacja nie została wykonana.', (int) floor($totalLimit / 1048576)));
         }
 
@@ -131,7 +141,7 @@ final class PrivateStorage
             if (! $write($temporary)) {
                 throw new \RuntimeException('Nie udało się zapisać pełnej kopii.');
             }
-            $this->usage += $size;
+            $this->usage += $size - $replaced;
             @chmod($temporary, 0600);
             if (! rename($temporary, $target)) {
                 throw new \RuntimeException('Nie udało się zatwierdzić kopii atomowo.');

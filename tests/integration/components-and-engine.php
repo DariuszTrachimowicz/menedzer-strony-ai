@@ -98,22 +98,22 @@ $check($deleted->status() === 'verified' && ! file_exists($themeDir), 'theme.del
 
 // 3. Operacja failed po wykonanym zapisie daje się cofnąć; późniejsza zmiana blokuje cofnięcie.
 $read = static function () use ($wpdb): string {
-    return (string) $wpdb->get_var("SELECT option_value FROM {$wpdb->options} WHERE option_name = 'asm_test_failed'");
+    return (string) $wpdb->get_var("SELECT option_value FROM {$wpdb->options} WHERE option_name = 'test_asm_failed'");
 };
-delete_option('asm_test_failed');
-add_option('asm_test_failed', 'stara', '', false);
+delete_option('test_asm_failed');
+add_option('test_asm_failed', 'stara', '', false);
 $option->verifies = false;
-$failed = $run('option.update', array('type' => 'options', 'id' => 'asm_test_failed'), array('value' => 'nowa'));
+$failed = $run('option.update', array('type' => 'options', 'id' => 'test_asm_failed'), array('value' => 'nowa'));
 $check($failed->status() === 'failed' && $failed->errorCode() === 'asm_verification_failed' && $read() === 'nowa', 'operacja failed: zapis został na stronie');
 $check($engine->rollbackAvailable($failed) && $failed->afterHash() !== null, 'operacja failed ma zmierzony stan po zapisie');
 $rolledBack = $engine->rollback($failed->id());
 $check($rolledBack->status() === 'rolled_back' && $read() === 'stara', 'cofnięcie operacji failed przywraca wartość sprzed zmiany');
 
-$failed = $run('option.update', array('type' => 'options', 'id' => 'asm_test_failed'), array('value' => 'nowa'));
-update_option('asm_test_failed', 'zmiana człowieka');
+$failed = $run('option.update', array('type' => 'options', 'id' => 'test_asm_failed'), array('value' => 'nowa'));
+update_option('test_asm_failed', 'zmiana człowieka');
 $check($fails(static fn() => $engine->rollback($failed->id()), 'asm_conflict') && $read() === 'zmiana człowieka', 'cofnięcie failed odmawia, gdy stan zmienił się po operacji');
 $option->verifies = true;
-delete_option('asm_test_failed');
+delete_option('test_asm_failed');
 
 // 4. Cron: usunięcie jednego z dwóch terminów tego samego hooka jest verified, uruchomienie pustego hooka failed.
 $hook = 'asm_test_cron_' . bin2hex(random_bytes(4));

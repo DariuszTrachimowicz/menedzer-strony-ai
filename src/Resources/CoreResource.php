@@ -10,6 +10,7 @@ final class CoreResource
 {
     public function list(array $params = array()): array
     {
+        require_once ABSPATH . 'wp-admin/includes/update.php';
         $updates = get_core_updates(array('dismissed' => false));
         return array(array(
             'id' => 'wordpress',
@@ -33,6 +34,9 @@ final class CoreResource
 
     public function apply(array $target, array $change): void
     {
+        // W żądaniu REST API administracyjne nie jest wczytane: aktualizator potrzebuje WP_Filesystem.
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        require_once ABSPATH . 'wp-admin/includes/misc.php';
         require_once ABSPATH . 'wp-admin/includes/update.php';
         require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
         $version = (string) ($change['version'] ?? '');

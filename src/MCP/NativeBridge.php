@@ -24,17 +24,17 @@ final class NativeBridge {
         'theme.install'=>'themes.install','theme.update'=>'themes.update','theme.activate'=>'themes.activate','theme.delete'=>'themes.delete'
     ];
     // Model zgadywał nazwy pól, a zasoby pomijały nieznane; lista idzie do kontekstu przy każdym połączeniu, więc jedna linia na rodzinę.
-    private const FIELDS="\nPola: target zawsze ma type, do tego id (przy tworzeniu samo type); change zależy od akcji. Nieznane pole to błąd asm_unsupported_field. expected: {} albo {hash: precondition_hash}."
+    private const FIELDS="\nPola: target zawsze ma type, do tego id (przy tworzeniu samo type); change zależy od akcji. Nieznane pole zwykle kończy się błędem asm_unsupported_field. expected: {} albo {hash: precondition_hash}."
         ."\ncontent.* (posts): create/update: post_type, post_status, post_title, post_content, post_excerpt, post_name, post_author, post_parent, menu_order, comment_status, ping_status, post_date, post_date_gmt, meta {klucz: wartość, null usuwa}, terms {taksonomia: [id albo nazwa]}; replace: field, old, new, expected_occurrences, content_hash; meta: meta_key, value albo delete: true; delete: bez force kosz, force: true usuwa trwale."
         ."\nelementor.update (posts): path, old, new."
         ."\nmenu.* (menus, id pozycji): create/update: menu_id, menu-item-title, menu-item-url, menu-item-type, menu-item-object, menu-item-object-id, menu-item-parent-id, menu-item-position, menu-item-target, menu-item-classes, menu-item-description, menu-item-attr-title, menu-item-xfn, menu-item-status; update scala z bieżącą pozycją; delete: {}."
         ."\noption.* (options, id = nazwa opcji): update: value, autoload (bez value wartość zostaje); replace_secret: value; delete: {}."
-        ."\nuser.* (users): create/update: user_login, user_email, user_url, display_name, nickname, first_name, last_name, description, role (create także user_pass); change_password: user_pass; delete: reassign (id innego konta)."
+        ."\nuser.* (users): create/update: user_email, user_url, display_name, nickname, first_name, last_name, description, role (create także user_login i user_pass); change_password: user_pass; delete: reassign (id innego konta)."
         ."\ncomment.* (comments): update: comment_content, comment_approved, comment_author, comment_author_email, comment_author_url, comment_parent, comment_post_ID; delete: bez force kosz, force: true usuwa trwale."
-        ."\nmedia.* (media): create: staging_token z wp_media_stage, parent_id, description; replace: staging_token; update: title, caption, alt, description; crop: size, x, y, width, height; delete: {}."
+        ."\nmedia.* (media): create: staging_token z wp_media_stage, parent_id, title, caption, alt, description; replace: staging_token i te same pola opisu; update: title, caption, alt, description; crop: size, x, y, width, height; delete: {}."
         ."\nfile.* (files, target.path): create/write: content; patch: old, new, expected_occurrences; move: destination; delete: {}."
         ."\ndatabase.execute (database): sql, backup_query, rollback_sql [..], expected_rows, expected_rows_hash, expected_affected_rows, verification_query, verification_hash."
-        ."\nplugin.* i theme.* (plugins, themes; id jak w odczycie): install: slug; update: version; activate/deactivate: network; delete: {}."
+        ."\nplugin.* i theme.* (plugins, themes; id jak w odczycie): install: slug; update: version; activate: network; plugin.deactivate: network; delete: {}. Menedżera Strony AI nie da się tu wyłączyć ani usunąć."
         ."\ncron.* (cron; target: hook, timestamp, args): schedule: hook, timestamp, schedule, args; run i delete: {}."
         ."\ncache.purge (cache): scope = all, object, litespeed albo w3_total_cache. core.update (core): version, locale. popup.update (popup, id main albo bar): pola z odczytu zasobu.";
     public static function configure(OperationEngine $engine): void { self::$engine=$engine; }

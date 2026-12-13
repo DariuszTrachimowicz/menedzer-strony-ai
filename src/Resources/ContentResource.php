@@ -8,6 +8,9 @@ use ASM\Operations\OperationFailure;
 
 final class ContentResource
 {
+    /** @var array<string,string> Treść pola po content.replace, do weryfikacji w tym samym żądaniu. */
+    private array $replaced = array();
+
     /**
      * Pola SEO, które mają w nazwie „key”, ale nie są sekretem (fraza kluczowa).
      * Tylko dokładne nazwy: reszta reguły redakcji zostaje bez zmian.
@@ -244,7 +247,7 @@ final class ContentResource
         if ($key === 'post_name') {
             $slug = sanitize_title($value);
             // Pusty slug WordPress wylicza sam, zajęty dostaje sufiks liczbowy.
-            return $slug === '' || $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
+            return ($slug === '' && $stored !== '') || $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
         }
         if ($key === 'post_date' || $key === 'post_date_gmt') {
             $date = $value === '' ? false : date_create($value);
@@ -287,6 +290,11 @@ final class ContentResource
             $value = (string) $post->{$field};
             $expected = (int) ($change['expected_occurrences'] ?? 1);
             $new = (string) ($change['new'] ?? '');
+            // W tym samym żądaniu znamy pełną treść po podmianie: porównujemy całość, nie liczbę wystąpień.
+            $done = $this->replaced[$postId . '|' . md5(serialize($change))] ?? null;
+            if ($done !== null) {
+                return self::matchesAsSaved($post, $field, $done);
+            }
             if ($new === '') {
                 // shortcut: bez kopii sprzed zmiany sprawdzamy brak old; usunięcie, które na styku składa nowe old, da fałszywe failed.
                 $old = (string) ($change['old'] ?? '');
@@ -651,6 +659,7 @@ final class ContentResource
         }
         $update = array('ID' => $postId, $field => $result);
         $this->assertWordPressResult(wp_update_post(wp_slash($update), true), 'asm_content_update_failed');
+        $this->replaced[$postId . '|' . md5(serialize($change))] = $result;
     }
 
     private function fieldName(string $field): string

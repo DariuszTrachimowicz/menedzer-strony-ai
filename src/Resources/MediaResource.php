@@ -75,7 +75,13 @@ final class MediaResource
         if ($this->mode === 'crop' && is_string($change['size'] ?? null)) {
             $files = array($this->sizeVariant($attachmentId, $change['size'])[0]);
         } elseif ($this->mode !== 'update') {
-            $files = $this->attachmentFiles((string) get_attached_file($attachmentId, true), is_array($metadata) ? $metadata : array());
+            // Trwałe usunięcie kasuje też oryginał sprzed skalowania i pliki sprzed edycji w bibliotece mediów.
+            $all = is_array($metadata) ? $metadata : array();
+            $all['sizes'] = array_merge((array) ($all['sizes'] ?? array()), array_values((array) get_post_meta($attachmentId, '_wp_attachment_backup_sizes', true)));
+            if (! empty($all['original_image'])) {
+                $all['sizes'][] = array('file' => $all['original_image']);
+            }
+            $files = $this->attachmentFiles((string) get_attached_file($attachmentId, true), $all);
         }
         $backups = array();
         foreach ($files as $path) {

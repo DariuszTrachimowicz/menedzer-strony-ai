@@ -116,6 +116,12 @@ final class MenuResource
         if (! $result) {
             throw new OperationFailure('asm_menu_write_failed', 'Nie udało się zapisać pozycji menu.');
         }
+        // Pozycję 0 WordPress czyta jako „na koniec menu”: bez prośby o przeniesienie przywracamy zapisane 0.
+        if ($state !== null && $state['menu-item-position'] === 0 && ! array_key_exists('menu-item-position', $this->fields($change))) {
+            global $wpdb;
+            $wpdb->update($wpdb->posts, array('menu_order' => 0), array('ID' => $itemId));
+            clean_post_cache($itemId);
+        }
         return $this->mode === 'create' ? array('target' => array('id' => (int) $result)) : null;
     }
 
@@ -138,7 +144,7 @@ final class MenuResource
         $keys = $this->mode === 'create' || $before !== null ? array_keys(self::DEFAULTS) : array_keys($fields);
         foreach ($keys as $key) {
             // Pozycję 0 WordPress zamienia na koniec menu.
-            if ($key === 'menu-item-position' && $expected[$key] === 0) {
+            if ($key === 'menu-item-position' && $expected[$key] === 0 && ($this->mode === 'create' || array_key_exists($key, $fields))) {
                 continue;
             }
             if (trim((string) $expected[$key]) !== trim((string) $state[$key])) {
@@ -221,7 +227,12 @@ final class MenuResource
         }
         $base = $state ?? self::DEFAULTS;
         unset($base['menus']);
-        return array($menuId, array_merge($base, $fields), $state);
+        $args = array_merge($base, $fields);
+        // Adres pozycji prowadzącej do wpisu albo kategorii WordPress wylicza sam i podany by pominął.
+        if (($fields['menu-item-url'] ?? '') !== '' && sanitize_key($args['menu-item-type']) !== 'custom') {
+            throw new OperationFailure('asm_invalid_field', 'Pole url działa tylko dla pozycji typu custom. Dla wpisu albo kategorii zmień object_id albo ustaw type na custom.');
+        }
+        return array($menuId, $args, $state);
     }
 
     /** Pola zmiany w nazwach menu-item-*. Nieznane pole to błąd, nie ciche pominięcie. */

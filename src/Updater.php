@@ -75,7 +75,10 @@ final class Updater
             return $source;
         }
         $expected = dirname($own);
-        if (basename((string) $source) !== $expected || ! is_file(rtrim((string) $source, '/\\') . '/ai-site-manager.php')) {
+        // Przy FTP ścieżka paczki jest ścieżką zdalną: istnienie pliku sprawdza ten sam transport co aktualizator.
+        global $wp_filesystem;
+        $main = rtrim((string) $source, '/\\') . '/ai-site-manager.php';
+        if (basename((string) $source) !== $expected || ! (is_object($wp_filesystem) ? $wp_filesystem->exists($main) : is_file($main))) {
             return new \WP_Error('asm_update_directory', 'Paczka aktualizacji Menedżera Strony AI nie rozpakowuje się do katalogu „' . $expected . '” z plikiem ai-site-manager.php. Aktualizacja została przerwana, strona działa na dotychczasowej wersji. Wtyczka powinna leżeć w katalogu ai-site-manager.');
         }
         return $source;

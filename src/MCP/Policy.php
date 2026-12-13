@@ -49,7 +49,10 @@ final class Policy {
             if (!hash_equals($change['content_hash'],hash('sha256',$before)) || substr_count($before,$change['old']) !== $change['expected_occurrences']) { return self::error('conflict',409); }
             // Filtr na wyniku podmiany, nie na samym new: tekst bez znaczników wstawiony wewnątrz znacznika dodaje atrybut ze skryptem.
             $after = str_replace($change['old'],$change['new'],$before);
-            if (wp_kses_post($after) !== $after) { return self::error('invalid',400,wp_kses_post($before)===$before ? 'Podmiana wprowadza niedozwolony kod.' : 'Wpis zawiera kod, którego to połączenie nie może edytować.'); }
+            $clean = wp_kses_post($after); $beforeClean = wp_kses_post($before) === $before;
+            // Wpis z gołym znakiem & (filtr zamienia go na encję) da się poprawiać, jeśli filtr poza zapisem encji niczego nie rusza, a wstawiany tekst sam jest czysty.
+            $entitiesOnly = !$beforeClean && wp_kses_post($change['new']) === $change['new'] && html_entity_decode($clean, ENT_QUOTES | ENT_HTML5) === html_entity_decode($after, ENT_QUOTES | ENT_HTML5);
+            if ($clean !== $after && !$entitiesOnly) { return self::error('invalid',400,$beforeClean ? 'Podmiana wprowadza niedozwolony kod.' : 'Wpis zawiera kod, którego to połączenie nie może edytować.'); }
             return $p;
         }
         $allowed = ['post_status','post_title','post_content','post_excerpt','post_name'];

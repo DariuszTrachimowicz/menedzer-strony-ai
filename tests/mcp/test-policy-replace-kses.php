@@ -87,5 +87,12 @@ odmowa(Policy::plan($drafts, $update), 'Pole post_content');
 $update['change'] = array('post_title' => 'Kurtki &amp; płaszcze', 'post_content' => $link);
 assert(Policy::plan($drafts, $update) === $update);
 
+// 12. Wpis z gołym znakiem & (kses zamienia go na encję): zwykła poprawka przechodzi, atak nadal nie.
+wpis(9, '<p>Kurtki & płaszcze <a href="https://example.com/a">link</a></p>');
+$amp = podmiana(9, 'Kurtki', 'Swetry');
+assert(Policy::plan($drafts, $amp) === $amp, 'poprawka we wpisie z gołym &');
+odmowa(Policy::plan($drafts, podmiana(9, 'href="https://example.com/a"', 'href="https://example.com/a" onmouseover="alert(1)"')), 'Wpis zawiera kod');
+odmowa(Policy::plan($drafts, podmiana(9, 'Kurtki', 'A & B')), 'Wpis zawiera kod');
+
 echo "OK\n";
 }

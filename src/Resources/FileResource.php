@@ -10,6 +10,9 @@ use ASM\Storage\PrivateStorage;
 
 final class FileResource
 {
+    /** @var array<string,string> Skrót treści zapisanej w tym żądaniu, do weryfikacji. */
+    private array $written = array();
+
     private string $mode;
     private PathPolicy $paths;
     private PrivateStorage $storage;
@@ -163,7 +166,9 @@ final class FileResource
         if (! is_string($current)) {
             throw new OperationFailure('asm_file_unreadable', 'Nie można odczytać pliku przed zapisem.');
         }
-        $this->atomicWrite($resolved, $this->plannedContent($current, $change), (int) ($snapshot['permissions'] ?? 0644));
+        $content = $this->plannedContent($current, $change);
+        $this->atomicWrite($resolved, $content, (int) ($snapshot['permissions'] ?? 0644));
+        $this->written[$resolved] = hash('sha256', $content);
     }
 
     /** Brak wymaganego pola albo nieznane pole to błąd przed zapisem, nie pusty plik. */
@@ -201,8 +206,17 @@ final class FileResource
                 throw new OperationFailure($content->get_error_code(), $content->get_error_message());
             }
         }
-        // Odczyt oddaje hasła jako [REDACTED]. Napis bywa też w zwykłym kodzie, więc liczy się przyrost wystąpień.
-        if (substr_count($content, '[REDACTED]') > substr_count($current, '[REDACTED]')) {
+        // Odczyt oddaje hasła jako [REDACTED]. Napis bywa też w zwykłym kodzie, więc liczy się przyrost wystąpień,
+        // a przy zapisie całego pliku także każda linia ze znacznikiem: musi istnieć w tej postaci na dysku.
+        $marked = static fn(string $text): array => array_count_values(array_filter(preg_split('/\R/', $text) ?: array(), static fn(string $line): bool => str_contains($line, '[REDACTED]')));
+        $moved = false;
+        if ($this->mode !== 'patch') {
+            $had = $marked($current);
+            foreach ($marked($content) as $line => $count) {
+                $moved = $moved || $count > ($had[$line] ?? 0);
+            }
+        }
+        if ($moved || substr_count($content, '[REDACTED]') > substr_count($current, '[REDACTED]')) {
             throw new OperationFailure('asm_file_redacted_value', 'Treść zawiera [REDACTED] w miejscu ukrytych haseł. Zmień sam fragment akcją file.patch.');
         }
         return $content;
@@ -224,6 +238,10 @@ final class FileResource
             return false;
         }
         $content = file_get_contents($resolved);
+        // W tym samym żądaniu znamy pełną treść po zmianie: porównujemy całość, nie liczbę wystąpień.
+        if (isset($this->written[$resolved])) {
+            return is_string($content) && hash_equals($this->written[$resolved], hash('sha256', $content));
+        }
         if ($this->mode === 'patch') {
             // Pusty new to usunięcie fragmentu: wtedy sprawdzamy, że old zniknął.
             $new = (string) ($change['new'] ?? '');

@@ -8,7 +8,9 @@ define('ARRAY_A', 'ARRAY_A');
 
 final class WP_Error
 {
-    public function __construct(string $code = '', string $message = '', $data = null) {}
+    private string $message;
+    public function __construct(string $code = '', string $message = '', $data = null) { $this->message = $message; }
+    public function get_error_message(): string { return $this->message; }
 }
 
 $src = dirname(__DIR__, 2) . '/src/';
@@ -55,14 +57,14 @@ assert(strpos($wpdb->sql, "post_type <> 'revision' AND post_status <> 'auto-draf
 assert(substr_count($wpdb->sql, 'LIKE %s') === 5 && strpos($wpdb->sql, 'LIMIT %d OFFSET %d') !== false);
 assert($wpdb->args[0] === '%100\\%\\_tel%', 'znaki % i _ z frazy nie są wzorcem: ' . $wpdb->args[0]);
 assert(array_slice($wpdb->args, -2) === array(501, 0), 'o jeden wiersz ponad limit, żeby wykryć obcięcie');
-$marker = $results[0];
+$marker = $results[500];
 assert($marker['resource_type'] === 'search_truncated' && $marker['truncated'] === true && $marker['resource_id'] === 'content');
-assert(array_keys(array_slice($marker, 0, 7)) === array_keys($results[1]), 'wiersz obcięcia ma te same pola co wynik');
-assert(count($results) === 501 && $results[1]['resource_type'] === 'post' && $results[1]['path'] === 'post_content' && $results[1]['occurrences'] === 1);
-assert(array_keys($results[1]) === array('resource_type', 'resource_id', 'path', 'context', 'occurrences', 'content_hash', 'redacted'), 'kształt wyniku bez zmian');
+assert(array_keys(array_slice($marker, 0, 7)) === array_keys($results[0]), 'wiersz obcięcia ma te same pola co wynik');
+assert(count($results) === 501 && $results[0]['resource_type'] === 'post' && $results[0]['path'] === 'post_content' && $results[0]['occurrences'] === 1);
+assert(array_keys($results[0]) === array('resource_type', 'resource_id', 'path', 'context', 'occurrences', 'content_hash', 'redacted'), 'kształt wyniku bez zmian');
 // Kolejne strony dochodzą do końca: ostatnia nie ma znacznika obcięcia.
 $page3 = $service->search(array('content'), '100%_tel', array('offset' => 1000));
-assert(array_slice($wpdb->args, -2) === array(501, 1000) && count($page3) === 200 && ! isset($page3[0]['truncated']));
+assert(array_slice($wpdb->args, -2) === array(501, 1000) && count($page3) === 200 && ! isset($page3[199]['truncated']));
 $service->search(array('media'), 'tel', array('limit' => 5000));
 assert(strpos($wpdb->sql, "post_type = 'attachment'") !== false && array_slice($wpdb->args, -2) === array(1001, 0), 'limit najwyżej 1000');
 
@@ -99,7 +101,11 @@ $db->rows = array(
 );
 $meta = $search->search(array('database'), 'abcdef', array('query' => 'SELECT * FROM wp_usermeta LIMIT 50'));
 assert($meta[0]['context'] === '[REDACTED]' && $meta[1]['context'] === 'abcdef', 'ukryty tylko wiersz z kluczem sekretu');
-assert($search->search(array('database'), 'x', array('query' => 'SELECT token_hash FROM wp_asm_mcp_connections LIMIT 5')) === array(), 'tabela połączeń poza wyszukiwarką');
+assert($search->search(array('database'), 'x', array('query' => 'SELECT token_hash FROM wp_asm_mcp_connections LIMIT 5'))[0]['resource_type'] === 'search_error', 'tabela połączeń poza wyszukiwarką, odmowa widoczna w wyniku');
+// Słowo-sekret w szukanej wartości nie ukrywa wyników, w nazwie kolumny tak.
+$db->rows = array(array('post_title' => 'abcdef'));
+assert($search->search(array('database'), 'abcdef', array('query' => "SELECT post_title FROM wp_posts WHERE post_content LIKE '%password%' LIMIT 5"))[0]['context'] === 'abcdef');
+assert($search->search(array('database'), 'abcdef', array('query' => 'SELECT user_pass AS post_title FROM wp_users LIMIT 5'))[0]['context'] === '[REDACTED]');
 
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.
 $transient = (object) array(

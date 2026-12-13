@@ -111,8 +111,8 @@ final class Endpoint {
                 if (!Connections::audit($c,$tool,$error?'denied':'completed',isset($out['action'])?($out['id']??''):'')) { return self::failure(Policy::error('storage',503)); }
                 if (!$error && !Connections::used($c,$tool==='wp_site_status')) { return self::failure(Policy::error('storage',503)); }
                 $result=['content'=>[['type'=>'text','text'=>wp_json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]],'isError'=>$error];
-                // Odczyt niesie treść osób trzecich: stała nota i znacznik pochodzenia, dane JSON bez zmian w drugim bloku.
-                if (!$error && in_array($tool,Tools::UNTRUSTED,true)) { array_unshift($result['content'],['type'=>'text','text'=>Tools::UNTRUSTED_NOTE]); $result['_meta']=['untrusted_content'=>true]; }
+                // Odczyt niesie treść osób trzecich: stała nota i znacznik pochodzenia. Dane JSON zostają w pierwszym bloku, jak przed 2.10.0.
+                if (!$error && in_array($tool,Tools::UNTRUSTED,true)) { $result['content'][]=['type'=>'text','text'=>Tools::UNTRUSTED_NOTE]; $result['_meta']=['untrusted_content'=>true]; }
             } else { return self::rpcError($id,-32601,'Nieobsługiwana metoda.'); }
             if ($method!=='tools/call' && !Connections::used($c,false)) { return self::failure(Policy::error('storage',503)); }
             return self::response(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result]);

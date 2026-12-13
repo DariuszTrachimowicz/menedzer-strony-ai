@@ -11,7 +11,7 @@ Stan na 16 listopada 2026. To jest kanoniczne źródło wtyczki od wersji 2.4.0.
 ## Wydanie nowej wersji
 
 1. Podnieś wersję w `ai-site-manager.php` (nagłówek i `ASM_VERSION`), `readme.txt`, `README.md`, dopisz `CHANGELOG.md`.
-2. Commit. Potem `python build.py` tworzy `dist/ai-site-manager-<wersja>.zip` (bez katalogu tests) i plik `.zip.sha256`. Skrypt odmawia przy nieczystym drzewie, przy różnych numerach wersji i gdy `tests/run.sh` nie przechodzi.
+2. Commit. Potem `python build.py` tworzy `dist/ai-site-manager-<wersja>.zip` (bez katalogu tests) i plik `.zip.sha256`. Skrypt odmawia przy nieczystym drzewie, przy różnych numerach wersji i gdy `tests/run.sh` nie przechodzi albo pomija test. Test filtra kses potrzebuje źródeł WordPressa: ustaw `ASM_WP_SRC` na katalog `src` (np. `C:/Users/CP24/Documents/WordPress/src`).
 3. Push, potem `gh release create v<wersja> dist/ai-site-manager-<wersja>.zip dist/ai-site-manager-<wersja>.zip.sha256 --title <wersja> --notes "..."`. Aktualizator porównuje sumę z pliku `.sha256`, jeśli jest w wydaniu.
 4. Strony z wersją 2.4.0 lub nowszą widzą wydanie na zwykłym ekranie aktualizacji WordPressa (odczyt co kilka godzin albo „Sprawdź teraz” w zakładce System i aktualizacje). Tag musi mieć postać `vX.Y.Z`, a załącznik dokładnie nazwę `ai-site-manager-X.Y.Z.zip` (tak nazywa go build.py) z katalogiem `ai-site-manager/`; wtyczka od 2.6.2 składa adres paczki z numeru wersji i nie pyta API GitHuba.
 
