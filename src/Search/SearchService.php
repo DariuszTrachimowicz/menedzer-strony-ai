@@ -103,7 +103,10 @@ final class SearchService
             // Wyjątek: JSON (także zagnieżdżony w serializacji) może zapisać nazwę klucza sekwencją \u, której surowy tekst nie pokaże.
             $escaped = strpos($text, '\\u') !== false;
             $raw = $raw || ($escaped && strlen($text) > 1048576);
-            if ((! $raw && ! $escaped) || $depth > 64 || strlen($text) > 1048576 || $text[0] === 'C') {
+            if ($depth > 64) {
+                return $raw || $escaped;
+            }
+            if ((! $raw && ! $escaped) || strlen($text) > 1048576 || $text[0] === 'C') {
                 return $raw;
             }
             $decoded = $serialized

@@ -192,10 +192,21 @@ final class PrivateStorage
         return $items;
     }
 
+    /**
+     * Właściciel kopii: identyfikator instalacji razem z adresem strony. Klon (staging) dziedziczy identyfikator z bazy,
+     * a przy wspólnym ASM_PRIVATE_STORAGE nie może uznać kopii produkcji za swoje.
+     */
+    public static function identity(string $installId): string
+    {
+        return $installId === '' || ! function_exists('home_url')
+            ? $installId
+            : $installId . ':' . substr(hash('sha256', (string) home_url('/')), 0, 12);
+    }
+
     private function owner(): string
     {
         if ($this->owner === null) {
-            $this->owner = function_exists('get_option') ? (string) get_option('asm_mcp_install_id', '') : '';
+            $this->owner = function_exists('get_option') ? self::identity((string) get_option('asm_mcp_install_id', '')) : '';
         }
         return $this->owner;
     }

@@ -480,7 +480,7 @@ final class ContentResource
         if (array_key_exists('post_type', $change)) {
             $type = $change['post_type'];
             // WordPress sam normalizuje nazwę typu (sanitize_key): „Attachment” stałby się załącznikiem. Przyjmujemy tylko zapis kanoniczny.
-            if (! is_string($type) || $type !== preg_replace('/[^a-z0-9_\-]/', '', strtolower($type))) {
+            if (! is_string($type) || $type === '' || $type === '0' || $type !== preg_replace('/[^a-z0-9_\-]/', '', strtolower($type))) {
                 throw new OperationFailure('asm_invalid_field', 'Pole post_type musi być nazwą typu zapisaną małymi literami, bez spacji i znaków specjalnych.');
             }
             if ($type === 'attachment' || $type === 'revision') {

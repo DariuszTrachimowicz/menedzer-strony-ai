@@ -105,6 +105,22 @@ $check(is_file($existingFile) && (int) wp_count_posts('attachment')->inherit ===
 unlink($existingFile);
 wp_delete_post($parentPost, true);
 
+// Z-01: klon z tym samym identyfikatorem instalacji, ale innym adresem, nie jest właścicielem kopii produkcji.
+$sharedRoot = dirname(ABSPATH) . '/asm-test-wspolny-' . bin2hex(random_bytes(4));
+$installId = (string) get_option('asm_mcp_install_id');
+$production = new ASM\Storage\PrivateStorage($sharedRoot, ABSPATH);
+$production->store('op-produkcji', 'files/kopia.txt', 'kopia produkcji');
+$asStaging = static fn() => 'https://staging.example.test/';
+add_filter('home_url', $asStaging);
+$clone = new ASM\Storage\PrivateStorage($sharedRoot, ABSPATH, ASM\Storage\PrivateStorage::identity($installId));
+$check($installId !== '' && $production->owned('op-produkcji') && ! $clone->owned('op-produkcji') && ! isset($clone->directories()['op-produkcji']), 'Z-01: klon z innym adresem nie widzi kopii produkcji jako swojej');
+remove_filter('home_url', $asStaging);
+foreach (array('', '0') as $emptyType) {
+    $check($fails(fn() => (new ASM\Resources\ContentResource('update'))->apply(array('type' => 'posts', 'id' => 1), array('post_type' => $emptyType)), 'asm_invalid_field'), 'Z-02: pusty post_type odrzucony');
+}
+$production->remove('op-produkcji');
+$production->removeIfEmpty();
+
 // R-07: pierwsza pozycja z kolejnością 0 nie przeskakuje na koniec po zmianie samego tytułu.
 $menuId = (int) wp_create_nav_menu('Menu sędziego ' . bin2hex(random_bytes(3)));
 $first = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-title' => 'Pierwsza', 'menu-item-url' => 'https://example.test/1', 'menu-item-status' => 'publish'));

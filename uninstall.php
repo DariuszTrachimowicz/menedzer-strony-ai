@@ -42,8 +42,9 @@ if (is_object($role) && method_exists($role, 'remove_cap')) {
     $role->remove_cap('asm_full_control');
 }
 
-// Kopie operacji: katalogi ze znacznikiem tej instalacji, a bez znacznika (stary układ) te z własnego,
-// domyślnego magazynu albo z tabeli operacji. Przy wspólnym ASM_PRIVATE_STORAGE cudze kopie zostają.
+// Kopie operacji: w domyślnym magazynie (osobny dla adresu strony) wszystkie. W ASM_PRIVATE_STORAGE, który bywa wspólny
+// dla kilku stron albo dla strony i jej klonu, tylko katalogi ze znacznikiem tej instalacji i tego adresu strony.
+// Katalogi bez znacznika zostają: klon ma w bazie te same identyfikatory operacji co produkcja.
 // Ścieżka jak w ASM\Plugin::privateStorage(); z WP-CLI (pusty DOCUMENT_ROOT) może wskazać inne miejsce, wtedy nic nie znika.
 try {
     $asmDocumentRoot = isset($_SERVER['DOCUMENT_ROOT']) && is_string($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT'] !== ''
@@ -55,14 +56,10 @@ try {
     if (is_dir($asmStorageRoot)) {
         require_once __DIR__ . '/src/Operations/OperationFailure.php';
         require_once __DIR__ . '/src/Storage/PrivateStorage.php';
-        $asmStorage = new ASM\Storage\PrivateStorage($asmStorageRoot, $asmDocumentRoot, $asmInstallId);
-        $asmOperations = $wpdb->prefix . 'asm_operations';
-        $asmKnown = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $asmOperations)) === $asmOperations
-            ? array_flip(array_map('strval', (array) $wpdb->get_col("SELECT id FROM {$asmOperations}")))
-            : array();
+        $asmStorage = new ASM\Storage\PrivateStorage($asmStorageRoot, $asmDocumentRoot, ASM\Storage\PrivateStorage::identity($asmInstallId));
         foreach (array_keys($asmStorage->directories()) as $asmName) {
             $asmName = (string) $asmName;
-            if ($asmStorage->owned($asmName) || ! defined('ASM_PRIVATE_STORAGE') || isset($asmKnown[(string) preg_replace('/-after$/', '', $asmName)])) {
+            if ($asmStorage->owned($asmName) || ! defined('ASM_PRIVATE_STORAGE')) {
                 $asmStorage->remove($asmName);
             }
         }
