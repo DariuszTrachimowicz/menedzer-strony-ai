@@ -10,6 +10,13 @@ use ASM\Resources\SecretDetector;
 final class FileSearchSource
 {
     private PathPolicy $paths;
+    private bool $truncated = false;
+
+    /** Czy ostatnie records() zatrzymało się na limicie plików (filters.file_limit). */
+    public function truncated(): bool
+    {
+        return $this->truncated;
+    }
 
     public function __construct(PathPolicy $paths)
     {
@@ -29,12 +36,18 @@ final class FileSearchSource
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
         );
+        $this->truncated = false;
         foreach ($iterator as $file) {
-            if (count($records) >= $limit || $file->isLink() || ! $file->isFile() || $file->getSize() > 2097152) {
+            if ($file->isLink() || ! $file->isFile() || $file->getSize() > 2097152) {
                 continue;
             }
             if (! in_array(strtolower($file->getExtension()), $extensions, true)) {
                 continue;
+            }
+            // Kolejny pasujący plik ponad limit: koniec przeglądania drzewa i jawne obcięcie.
+            if (count($records) >= $limit) {
+                $this->truncated = true;
+                break;
             }
             $content = file_get_contents($file->getPathname());
             if (! is_string($content) || strpos($content, "\0") !== false) {

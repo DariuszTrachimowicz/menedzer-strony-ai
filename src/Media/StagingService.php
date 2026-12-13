@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace ASM\Media;
 
+use ASM\Operations\OperationFailure;
 use ASM\Storage\PrivateStorage;
 
 final class StagingService
 {
+    public const MAX_PER_HOUR = 60;
+
     private PrivateStorage $storage;
     private UploadValidator $validator;
     private string $secret;
@@ -31,22 +34,54 @@ final class StagingService
         if (! is_file($path)) {
             return new \WP_Error('asm_upload_unreadable', 'Nie można odczytać przesłanego pliku.', array('status' => 400));
         }
-        $bytes = file_get_contents($path);
-        if (! is_string($bytes)) {
-            return new \WP_Error('asm_upload_unreadable', 'Nie można odczytać przesłanego pliku.', array('status' => 400));
-        }
-        return $this->stageBytes($bytes, $name);
+        return $this->stage($name, (int) filesize($path), function (string $id, string $relative) use ($path): string {
+            return $this->storage->storeFile($id, $relative, $path);
+        });
     }
 
     /** @return array<string,mixed>|\WP_Error */
     public function stageBytes(string $bytes, string $name)
     {
+        return $this->stage($name, strlen($bytes), function (string $id, string $relative) use ($bytes): string {
+            return $this->storage->store($id, $relative, $bytes);
+        });
+    }
+
+    /**
+     * @param callable(string,string):string $store Zapisuje plik w magazynie i zwraca jego ścieżkę.
+     * @return array<string,mixed>|\WP_Error
+     */
+    private function stage(string $name, int $size, callable $store)
+    {
+        // Rozmiar i liczba plików przed zapisem: odrzucony plik nie trafia na dysk.
+        if ($size > $this->validator->maxBytes()) {
+            return new \WP_Error(
+                'asm_upload_too_large',
+                'Przesłany plik przekracza limit rozmiaru.',
+                array('status' => 413, 'size' => $size, 'max_bytes' => $this->validator->maxBytes())
+            );
+        }
+        if (function_exists('get_transient') && function_exists('get_current_user_id')) {
+            $key = 'asm_staged_' . get_current_user_id();
+            $count = (int) get_transient($key);
+            if ($count >= self::MAX_PER_HOUR) {
+                return new \WP_Error('asm_upload_limit', 'Przekroczono limit plików w poczekalni (' . self::MAX_PER_HOUR . ' na godzinę). Spróbuj później.', array('status' => 429));
+            }
+            // shortcut: licznik w transiencie, okno liczone od ostatniego pliku i bez blokady; rozbudować, gdy poczekalnia dostanie własną tabelę.
+            set_transient($key, $count + 1, 3600);
+        }
         $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', basename($name));
         $safeName = is_string($safeName) && $safeName !== '' ? $safeName : 'upload.bin';
         $id = bin2hex(random_bytes(16));
-        $path = $this->storage->store($id, 'uploads/' . $safeName, $bytes);
+        try {
+            $path = $store($id, 'uploads/' . $safeName);
+        } catch (OperationFailure $error) {
+            return new \WP_Error($error->operationCode(), $error->getMessage(), array('status' => 507));
+        }
         $validated = $this->validator->validate($path, $safeName);
         if ($validated instanceof \WP_Error) {
+            // Odrzucony plik nie czeka dobę na sprzątanie.
+            $this->storage->remove($id);
             return $validated;
         }
 

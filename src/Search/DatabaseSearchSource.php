@@ -21,20 +21,22 @@ final class DatabaseSearchSource
     public function records(array $filters): array
     {
         $query = (string) ($filters['query'] ?? '');
-        $allowed = $this->policy->validateRead($query);
-        if ($allowed instanceof \WP_Error) {
+        $rows = $this->policy->fetch($this->database, $query);
+        if ($rows instanceof \WP_Error) {
             return array();
         }
-        $rows = (array) $this->database->get_results($query, ARRAY_A);
+        // Alias (user_pass AS b) zmienia nazwę kolumny, więc sekretu szukamy też w treści zapytania i w kluczu wiersza.
+        $tainted = \ASM\Resources\SecretDetector::isSecretName($query);
         $records = array();
         foreach ($rows as $index => $row) {
+            $rowSecret = $tainted || \ASM\Resources\SecretDetector::isSecretName((string) ($row['meta_key'] ?? '') . ' ' . (string) ($row['option_name'] ?? ''));
             foreach ((array) $row as $column => $value) {
                 $records[] = array(
                     'resource_type' => 'database_row',
                     'resource_id' => (string) $index,
                     'path' => (string) $column,
                     'content' => is_scalar($value) || $value === null ? (string) $value : (string) json_encode($value),
-                    'secret' => \ASM\Resources\SecretDetector::isSecretName((string) $column),
+                    'secret' => $rowSecret || \ASM\Resources\SecretDetector::isSecretName((string) $column),
                 );
             }
         }
