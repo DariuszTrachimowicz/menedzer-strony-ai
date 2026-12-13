@@ -110,7 +110,51 @@ final class ContentResource
         if ($this->mode === 'create' || $this->mode === 'update') {
             $this->assertSupportedChange($change);
         }
+        if ($this->mode === 'delete') {
+            $this->deleteForce((int) ($target['id'] ?? 0), $change);
+        }
+        if ($this->mode === 'meta') {
+            $this->metaKey($change);
+        }
+        if ($this->mode === 'replace' && (string) ($change['old'] ?? '') === '') {
+            throw new OperationFailure('asm_invalid_search_value', 'Szukana wartość nie może być pusta.');
+        }
         return $this->snapshot($target);
+    }
+
+    /**
+     * Bez force: true wpis idzie do kosza. Wpis już w koszu albo bez kosza wymaga jawnego force,
+     * bo wp_trash_post i wp_delete_post kasują wtedy trwale.
+     */
+    private function deleteForce(int $postId, array $change): bool
+    {
+        $force = $change['force'] ?? false;
+        if (! is_bool($force)) {
+            throw new OperationFailure('asm_invalid_force', 'Pole force musi być wartością logiczną true albo false.');
+        }
+        $post = get_post($postId);
+        if ($force || ! $post) {
+            return $force;
+        }
+        if ($post->post_status === 'trash') {
+            throw new OperationFailure('asm_already_trashed', 'Wpis jest już w koszu. Trwałe usunięcie wymaga force: true.');
+        }
+        if (! EMPTY_TRASH_DAYS || ($post->post_type === 'attachment' && ! MEDIA_TRASH)) {
+            throw new OperationFailure('asm_trash_disabled', 'Kosz jest wyłączony dla tego wpisu. Trwałe usunięcie wymaga force: true.');
+        }
+        return false;
+    }
+
+    private function metaKey(array $change): string
+    {
+        $key = (string) ($change['meta_key'] ?? '');
+        if ($key === '') {
+            throw new OperationFailure('asm_invalid_meta_key', 'Brak klucza metadanych.');
+        }
+        if (empty($change['delete']) && ! array_key_exists('value', $change)) {
+            throw new OperationFailure('asm_invalid_meta', 'Brak pola value. Usunięcie klucza wymaga delete: true.');
+        }
+        return $key;
     }
 
     public function apply(array $target, array $change)
@@ -123,15 +167,20 @@ final class ContentResource
             $terms = $this->resolveTerms((string) ($change['post_type'] ?? 'post'), $change, true);
             $result = wp_insert_post(wp_slash($this->allowedPostFields($change)), true);
             $this->assertWordPressResult($result, 'asm_content_create_failed');
-            $this->applyChangeMeta((int) $result, $change);
-            $this->assignTerms((int) $result, $terms);
+            try {
+                $this->applyChangeMeta((int) $result, $change);
+                $this->assignTerms((int) $result, $terms);
+            } catch (\Throwable $error) {
+                // Operacja nie dostanie identyfikatora: bez sprzątania zostaje wpis sierota, a ponowienie tworzy duplikat.
+                wp_delete_post((int) $result, true);
+                throw $error;
+            }
             return array('target' => array('id' => (int) $result));
         }
 
         $postId = (int) ($target['id'] ?? 0);
         if ($this->mode === 'delete') {
-            $force = isset($change['force']) ? rest_sanitize_boolean($change['force']) : false;
-            if (! wp_delete_post($postId, $force)) {
+            if (! ($this->deleteForce($postId, $change) ? wp_delete_post($postId, true) : wp_trash_post($postId))) {
                 throw new OperationFailure('asm_content_delete_failed', 'Nie udało się usunąć wpisu.');
             }
             return;
@@ -143,10 +192,7 @@ final class ContentResource
         }
 
         if ($this->mode === 'meta') {
-            $key = (string) ($change['meta_key'] ?? '');
-            if ($key === '') {
-                throw new OperationFailure('asm_invalid_meta_key', 'Brak klucza metadanych.');
-            }
+            $key = $this->metaKey($change);
             if (! empty($change['delete'])) {
                 delete_post_meta($postId, $key);
             } else {
@@ -183,7 +229,7 @@ final class ContentResource
      */
     public static function fieldMatches(object $post, string $key, $value): bool
     {
-        if ((string) $post->{$key} === (string) $value) {
+        if ((string) $post->{$key} === (string) $value || self::matchesAsSaved($post, $key, (string) $value)) {
             return true;
         }
         $scheduling = array('publish', 'future');
@@ -191,12 +237,29 @@ final class ContentResource
             && in_array((string) $post->post_status, $scheduling, true);
     }
 
+    /** Porównanie po normalizacji, którą wp_insert_post robi przy zapisie: slug, data, filtry pola, emoji. */
+    private static function matchesAsSaved(object $post, string $key, string $value): bool
+    {
+        $stored = (string) $post->{$key};
+        if ($key === 'post_name') {
+            $slug = sanitize_title($value);
+            // Pusty slug WordPress wylicza sam, zajęty dostaje sufiks liczbowy.
+            return $slug === '' || $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
+        }
+        if ($key === 'post_date' || $key === 'post_date_gmt') {
+            $date = $value === '' ? false : date_create($value);
+            return $date !== false && $stored === $date->format('Y-m-d H:i:s');
+        }
+        $saved = (string) wp_unslash(sanitize_post_field($key, wp_slash($value), (int) $post->ID, 'db'));
+        return $stored === $saved || $stored === wp_encode_emoji($saved);
+    }
+
     public function verify(array $target, array $change): ?bool
     {
         $postId = (int) ($target['id'] ?? 0);
         $post = get_post($postId);
         if ($this->mode === 'delete') {
-            return $post === null;
+            return ($change['force'] ?? false) === true ? $post === null : $post !== null && $post->post_status === 'trash';
         }
         if ($this->mode === 'create') {
             if (! $post) {
@@ -223,7 +286,13 @@ final class ContentResource
             $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
             $value = (string) $post->{$field};
             $expected = (int) ($change['expected_occurrences'] ?? 1);
-            return substr_count($value, (string) ($change['new'] ?? '')) >= $expected;
+            $new = (string) ($change['new'] ?? '');
+            if ($new === '') {
+                // shortcut: bez kopii sprzed zmiany sprawdzamy brak old; usunięcie, które na styku składa nowe old, da fałszywe failed.
+                $old = (string) ($change['old'] ?? '');
+                return $old !== '' && ! str_contains($value, $old);
+            }
+            return substr_count($value, $new) >= $expected;
         }
 
         foreach ($this->allowedPostFields($change) as $key => $value) {
@@ -254,6 +323,10 @@ final class ContentResource
                 throw new OperationFailure('asm_content_rollback_failed', 'Nie udało się odtworzyć wpisu.');
             }
         } else {
+            // Wyjście z kosza przywraca też komentarze wpisu; poprzedni status wraca niżej z kopii.
+            if (get_post_status($postId) === 'trash' && (string) $post['post_status'] !== 'trash') {
+                wp_untrash_post($postId);
+            }
             $result = wp_update_post(wp_slash($post), true);
             $this->assertWordPressResult($result, 'asm_content_rollback_failed');
         }
