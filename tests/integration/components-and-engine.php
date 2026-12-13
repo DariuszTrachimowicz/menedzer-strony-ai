@@ -137,132 +137,39 @@ wp_clear_scheduled_hook($hook);
 $core = new ASM\Resources\CoreResource();
 $check($core->verify(array(), array('version' => get_bloginfo('version'))) === true && $core->verify(array(), array('version' => '999.0')) === false, 'core.update verify: wersja z wp-includes/version.php');
 
-// 6. 2.10.2: po zmianie wpisu i cofnięciu tej zmiany da się cofnąć także jego utworzenie (rewizje nie są konfliktem),
-// a prawdziwa późniejsza zmiana nadal blokuje cofnięcie.
+// 6. 2.10.2: po zmianie wpisu i cofnięciu tej zmiany zostają rewizje, więc cofnięcie utworzenia (które usunęłoby
+// wpis razem z historią) jest odmawiane, a komunikat mówi dlaczego i co zrobić.
 foreach (array('create', 'update') as $mode) {
     $registry->register('content.' . $mode, new ASM\Resources\ContentResource($mode));
 }
 $created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Łańcuch cofnięć', 'post_content' => 'wersja pierwsza'));
 $chainId = (int) ($created->target()['id'] ?? 0);
-$chainTarget = array('type' => 'posts', 'id' => $chainId);
-// Zagnieżdżony zapis innego wpisu w czasie operacji (jak robią to inne wtyczki): jego rewizja nie dostaje znacznika.
-$bystander = (int) wp_insert_post(array('post_status' => 'draft', 'post_title' => 'Postronny', 'post_content' => 'a'));
-$nested = static function ($savedId) use ($chainId, $bystander, &$nested): void {
-    if ((int) $savedId === $chainId) {
-        remove_action('save_post', $nested, 5);
-        wp_update_post(array('ID' => $bystander, 'post_content' => 'zmiana zagnieżdżona'));
-    }
-};
-add_action('save_post', $nested, 5);
-$updated = $run('content.update', $chainTarget, array('post_content' => 'wersja druga', 'post_title' => 'Łańcuch po zmianie'));
-$bystanderMarks = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND m.meta_key = '_asm_revision'", $bystander));
-$check(count(wp_get_post_revisions($bystander)) > 0 && $bystanderMarks === 0, 'łańcuch: rewizja innego wpisu zapisana w czasie operacji nie ma znacznika');
-wp_delete_post($bystander, true);
-$check($created->status() === 'verified' && $updated->status() === 'verified' && get_post($chainId)->post_content === 'wersja druga', 'łańcuch: utworzenie i zmiana verified');
+$updated = $run('content.update', array('type' => 'posts', 'id' => $chainId), array('post_content' => 'wersja druga', 'post_title' => 'Łańcuch po zmianie'));
 $engine->rollback($updated->id());
 clean_post_cache($chainId);
 $check(get_post($chainId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($chainId)) > 0, 'łańcuch: cofnięcie zmiany przywraca treść, rewizje zostają');
-$marked = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND p.post_type = 'revision' AND m.meta_key = '_asm_revision'", $chainId));
-$check($marked === count(wp_get_post_revisions($chainId)) && get_post_meta($chainId, '_asm_revision', true) === '', 'łańcuch: rewizje operacji mają znacznik, wpis nadrzędny go nie dostaje');
-$autosave = (int) wp_insert_post(array('post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => $chainId, 'post_name' => $chainId . '-autosave-v1', 'post_content' => 'niezapisana praca'));
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($chainId) !== null, 'łańcuch: autozapis redaktora blokuje cofnięcie utworzenia');
-wp_delete_post($autosave, true);
-$rolled = null;
+$message = '';
 try {
-    $rolled = $engine->rollback($created->id());
+    $engine->rollback($created->id());
 } catch (ASM\Operations\OperationFailure $error) {
-    echo 'cofnięcie utworzenia: ' . $error->operationCode() . "\n";
+    $message = $error->operationCode() . ' ' . $error->getMessage();
 }
-clean_post_cache($chainId);
-$check($rolled !== null && $rolled->status() === 'rolled_back' && get_post($chainId) === null, 'łańcuch: cofnięcie utworzenia po cofniętej zmianie usuwa wpis');
-
-// Drugi administrator zmienia wpis w edytorze i wraca do tej samej treści: jego rewizje nie mają znacznika,
-// więc cofnięcie utworzenia (trwałe usunięcie wpisu razem z rewizjami) jest odmawiane.
-$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Wpis z pracą redaktora', 'post_content' => 'wersja pierwsza'));
-$editedId = (int) ($created->target()['id'] ?? 0);
-$original = get_post($editedId);
-wp_update_post(array('ID' => $editedId, 'post_content' => 'zmiana redaktora'));
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($editedId) !== null, 'redaktor: zmieniona treść blokuje cofnięcie utworzenia');
-wp_update_post(array('ID' => $editedId, 'post_content' => 'wersja pierwsza'));
-$wpdb->update($wpdb->posts, array('post_modified' => $original->post_modified, 'post_modified_gmt' => $original->post_modified_gmt), array('ID' => $editedId));
-clean_post_cache($editedId);
-$check(get_post($editedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: treść jak po utworzeniu, w historii są jego rewizje');
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($editedId) !== null && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: rewizje bez znacznika blokują cofnięcie utworzenia');
-wp_delete_post($editedId, true);
-
-// Dwóch operatorów połączenia AI: B zmienia wpis A i cofa zmianę. Rewizje B mają znacznik jego operacji,
-// więc A nie może cofnąć utworzenia (usunęłoby to historię B).
-$operatorA = get_current_user_id();
-$operatorB = (int) wp_insert_user(array('user_login' => 'asm-operator-b', 'user_pass' => wp_generate_password(), 'user_email' => 'operator-b@example.com', 'role' => 'administrator'));
-$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Wpis dwóch operatorów', 'post_content' => 'wersja pierwsza'));
-$sharedId = (int) ($created->target()['id'] ?? 0);
-wp_set_current_user($operatorB);
-$foreign = $run('content.update', array('type' => 'posts', 'id' => $sharedId), array('post_content' => 'wersja operatora B'));
-$engine->rollback($foreign->id());
-wp_set_current_user($operatorA);
-clean_post_cache($sharedId);
-$check($foreign->actorId() === $operatorB && get_post($sharedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($sharedId)) > 0, 'dwóch operatorów: zmiana B cofnięta, jego rewizje zostały');
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($sharedId) !== null && count(wp_get_post_revisions($sharedId)) > 0, 'dwóch operatorów: rewizje B blokują cofnięcie utworzenia przez A');
-// Podrobiony znacznik (nieistniejąca operacja) niczego nie odblokowuje.
-foreach (wp_get_post_revisions($sharedId) as $revision) {
-    update_metadata('post', (int) $revision->ID, '_asm_revision', 'nie-ma-takiej-operacji');
-}
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($sharedId) !== null, 'dwóch operatorów: znacznik bez operacji nie odblokowuje cofnięcia');
-wp_delete_post($sharedId, true);
-
-// Stary REST: podgląd przygotowuje A, wykonuje i cofa B. Rewizje zapisuje B, więc nie dostają znacznika operacji A
-// i blokują cofnięcie utworzenia przez A.
-$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Podgląd A, wykonanie B', 'post_content' => 'wersja pierwsza'));
-$mixedId = (int) ($created->target()['id'] ?? 0);
-$preview = $engine->preview(array('action' => 'content.update', 'target' => array('type' => 'posts', 'id' => $mixedId), 'change' => array('post_content' => 'wykonane przez B')), $operatorA, true);
-wp_set_current_user($operatorB);
-$executed = $engine->execute($preview->id(), 'test-' . bin2hex(random_bytes(8)));
-$engine->rollback($preview->id());
-wp_set_current_user($operatorA);
-clean_post_cache($mixedId);
-$mixedMarks = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND m.meta_key = '_asm_revision'", $mixedId));
-$check($executed->status() === 'verified' && get_post($mixedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($mixedId)) > 0 && $mixedMarks === 0, 'podgląd A, wykonanie B: rewizje B bez znacznika');
-// Nawet z dopisanym znacznikiem cofniętej operacji A rewizja autora B zostaje w pomiarze.
-foreach (wp_get_post_revisions($mixedId) as $revision) {
-    update_metadata('post', (int) $revision->ID, '_asm_revision', $preview->id());
-}
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($mixedId) !== null, 'podgląd A, wykonanie B: rewizje autora B blokują cofnięcie utworzenia mimo znacznika');
-wp_delete_post($mixedId, true);
-
-// Stary REST, odwrotnie: podgląd utworzenia przygotowuje A, wykonuje B. A zmienia wpis i cofa zmianę (rewizje A
-// mają znacznik). Cofnięcie utworzenia przez B skasowałoby historię A, więc jest odmawiane; A też nie może
-// (skrót po utworzeniu zmierzył B), co jest odmową ostrożną.
-$preview = $engine->preview(array('action' => 'content.create', 'target' => array('type' => 'posts'), 'change' => array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Utworzenie A, wykonanie B', 'post_content' => 'wersja pierwsza')), $operatorA, true);
-wp_set_current_user($operatorB);
-$createdByB = $engine->execute($preview->id(), 'test-' . bin2hex(random_bytes(8)));
-$crossId = (int) ($createdByB->target()['id'] ?? 0);
-wp_set_current_user($operatorA);
-$ownChange = $run('content.update', array('type' => 'posts', 'id' => $crossId), array('post_content' => 'zmiana A'));
-$engine->rollback($ownChange->id());
-clean_post_cache($crossId);
-wp_set_current_user($operatorB);
-$refusedB = $fails(static fn() => $engine->rollback($preview->id()), 'asm_conflict');
-wp_set_current_user($operatorA);
-$check($createdByB->status() === 'verified' && $refusedB && get_post($crossId) !== null && count(wp_get_post_revisions($crossId)) > 0, 'utworzenie A wykonane przez B: B nie cofnie utworzenia, rewizje A zostają');
-wp_delete_post($crossId, true);
+$check(strpos($message, 'asm_conflict') === 0 && strpos($message, 'rewizje') !== false && strpos($message, 'content.delete') !== false && get_post($chainId) !== null && count(wp_get_post_revisions($chainId)) > 0, 'łańcuch: cofnięcie utworzenia odmówione z wyjaśnieniem, wpis i rewizje zostają');
 
 // Błąd SQL przy odczycie powiązań przerywa pomiar: brak listy rewizji to nie „brak rewizji”.
-$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Błąd odczytu', 'post_content' => 'wersja pierwsza'));
-$brokenId = (int) ($created->target()['id'] ?? 0);
-wp_update_post(array('ID' => $brokenId, 'post_content' => 'zmiana redaktora'));
-wp_update_post(array('ID' => $brokenId, 'post_content' => 'wersja pierwsza'));
-$wpdb->update($wpdb->posts, array('post_modified' => get_post($brokenId)->post_date, 'post_modified_gmt' => '0000-00-00 00:00:00'), array('ID' => $brokenId));
-clean_post_cache($brokenId);
 $breakChildren = static function ($query) { return strpos($query, 'WHERE post_parent=') !== false ? 'SELECT * FROM asm_nie_ma_takiej_tabeli' : $query; };
 add_filter('query', $breakChildren);
 $suppressed = $wpdb->suppress_errors(true);
 $refused = $fails(static fn() => $engine->rollback($created->id()), 'asm_storage_failed');
 $wpdb->suppress_errors($suppressed);
 remove_filter('query', $breakChildren);
-$check($refused && get_post($brokenId) !== null && count(wp_get_post_revisions($brokenId)) > 0, 'błąd SQL przy odczycie wpisów podrzędnych: cofnięcie odmówione, wpis i rewizje zostają');
-wp_delete_post($brokenId, true);
-require_once ABSPATH . 'wp-admin/includes/user.php';
-wp_delete_user($operatorB);
+$check($refused && get_post($chainId) !== null && count(wp_get_post_revisions($chainId)) > 0, 'błąd SQL przy odczycie wpisów podrzędnych: cofnięcie odmówione, wpis i rewizje zostają');
+wp_delete_post($chainId, true);
+
+// Bez późniejszych zmian utworzenie nadal da się cofnąć.
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Do cofnięcia', 'post_content' => 'x'));
+$freshId = (int) ($created->target()['id'] ?? 0);
+$check($engine->rollback($created->id())->status() === 'rolled_back' && get_post($freshId) === null, 'utworzenie bez późniejszych zmian: cofnięcie usuwa wpis');
 
 // Długi slug: WordPress skraca podstawę, żeby sufiks zmieścił się w 200 znakach.
 $long = str_repeat('a', 200);

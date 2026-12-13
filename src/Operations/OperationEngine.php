@@ -10,7 +10,6 @@ final class OperationEngine
 {
     // Najdłuższa blokada zasobu (lockTtl) trwa 900 s: starsze „executing” oznacza proces, który zginął w trakcie.
     public const STALE_EXECUTING_SECONDS = 900;
-    private const REVISION_MARK = '_asm_revision';
 
     private OperationRegistry $registry;
 
@@ -144,7 +143,6 @@ final class OperationEngine
             // Zerwane połączenie klienta nie może przerwać zapisu w połowie.
             ignore_user_abort(true);
             $applied = false;
-            $revisionMarker = $this->revisionMarker($operation);
 
             try {
                 if (method_exists($handler, 'applyWithSnapshot')) {
@@ -173,8 +171,6 @@ final class OperationEngine
                 $operation->setStatus('failed', $error->operationCode());
             } catch (\Throwable $error) {
                 $operation->setStatus('failed', 'asm_execution_failed');
-            } finally {
-                if ($revisionMarker !== null) { remove_action('_wp_put_post_revision', $revisionMarker); }
             }
             // Stan „po” mierzymy po zakończonym zapisie (także gdy weryfikacja zawiodła) i po błędzie, gdy zasób sam zgłasza,
             // że zdążył coś zapisać (wrote). Po odmowie przed zapisem zmierzony stan może należeć do kogoś innego
@@ -258,7 +254,9 @@ final class OperationEngine
                 throw new OperationFailure('asm_rollback_unavailable', 'Brak mierzalnego stanu do automatycznego cofnięcia tej operacji.');
             }
             if ($this->canGuard($operation) && ! hash_equals((string) $operation->afterHash(), $this->stateHash($operation))) {
-                throw new OperationFailure('asm_conflict', 'Zasób zmienił się. Zachowano późniejszą zmianę.');
+                throw new OperationFailure('asm_conflict', 'Zasób zmienił się. Zachowano późniejszą zmianę.' . (($operation->target()['type'] ?? '') === 'posts'
+                    ? ' Dla wpisu zmianą są też rewizje, komentarze i wpisy podrzędne dodane po tej operacji, także przez późniejsze operacje i ich cofnięcia. Zbędny wpis usuń akcją content.delete.'
+                    : ''));
             }
             return $this->restore($operation);
         } finally {
@@ -301,58 +299,10 @@ final class OperationEngine
                 return $rows;
             };
             $snapshot['related_comments']=$read($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id));
+            // Rewizje też są stanem: cofnięcie utworzenia usuwa wpis razem z nimi, więc każda późniejsza rewizja je blokuje.
             $snapshot['children']=$read($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d ORDER BY ID",$id));
-            $marks=$read($wpdb->prepare("SELECT m.post_id, m.meta_value, p.post_author FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID=m.post_id WHERE p.post_parent=%d AND p.post_type='revision' AND m.meta_key=%s ORDER BY m.post_id, m.meta_id",$id,self::REVISION_MARK));
-            // Zmiana i jej cofnięcie zostawiają rewizje, a wpis jest ten sam. Z pomiaru wypada tylko rewizja z dowodem:
-            // zapisała ją operacja na tym samym wpisie, tego samego operatora (który jest też autorem rewizji), zakończona
-            // cofnięciem. Reszta historii (redaktorzy, inni operatorzy, autozapisy) zostaje i blokuje cofnięcie, które
-            // skasowałoby ją razem z wpisem. Brak dowodu, także nieczytelna albo usunięta operacja, to rewizja w pomiarze.
-            // Pomiar (i cofnięcie) musi wykonywać sam operator operacji: w starym REST cudzą operację może wykonać
-            // albo cofnąć inny administrator, a wtedy rewizje autora operacji nie są jego.
-            $own=array(); $checked=array();
-            $actor=function_exists('get_current_user_id') && get_current_user_id()===$operation->actorId() ? $operation->actorId() : 0;
-            foreach ($marks as $mark) {
-                $markId=(string)$mark['meta_value'];
-                if ($actor<=0 || $markId==='' || (int)$mark['post_author']!==$actor) { continue; }
-                // shortcut: najwyżej 50 różnych operacji na pomiar (każda to odczyt i odszyfrowanie); dalsze rewizje zostają w pomiarze.
-                if (!isset($checked[$markId]) && count($checked)<50) {
-                    try { $source=$this->store->get($markId); } catch (\Throwable $error) { $source=null; }
-                    $checked[$markId]=$source instanceof Operation && $source->status()==='rolled_back'
-                        && $source->actorId()===$actor
-                        && ($source->target()['type']??'')==='posts' && (int)($source->target()['id']??0)===$id;
-                }
-                if (!empty($checked[$markId])) { $own[(int)$mark['post_id']]=true; }
-            }
-            $snapshot['children']=array_values(array_filter((array)$snapshot['children'], static fn(array $row): bool => !isset($own[(int)$row['ID']])));
         }
         return self::guardedHash($snapshot, $target);
-    }
-
-    /**
-     * Znacznik z identyfikatorem operacji na rewizjach wpisu docelowego zapisanych podczas zapisu albo cofnięcia
-     * operacji na treści. Rewizje innych wpisów (zagnieżdżone zapisy innych wtyczek) i autozapisy go nie dostają.
-     */
-    private function revisionMarker(Operation $operation): ?callable
-    {
-        $target = $operation->target();
-        $postId = (int) ($target['id'] ?? 0);
-        if (($target['type'] ?? '') !== 'posts' || $postId <= 0 || strpos($operation->action(), 'content.') !== 0
-            || ! function_exists('add_action') || ! function_exists('add_metadata') || ! function_exists('get_current_user_id')) {
-            return null;
-        }
-        // Stary REST pozwala wykonać cudzy podgląd: rewizja wykonawcy nie jest wtedy pracą autora operacji.
-        if ($operation->actorId() <= 0 || get_current_user_id() !== $operation->actorId()) {
-            return null;
-        }
-        $operationId = $operation->id();
-        // add_metadata, nie add_post_meta: to drugie kieruje metadane rewizji do wpisu nadrzędnego.
-        $marker = static function ($revisionId, $parentId = 0) use ($operationId, $postId): void {
-            if ((int) $parentId === $postId && ! wp_is_post_autosave((int) $revisionId)) {
-                add_metadata('post', (int) $revisionId, self::REVISION_MARK, $operationId, true);
-            }
-        };
-        add_action('_wp_put_post_revision', $marker, 10, 2);
-        return $marker;
     }
 
     private function restore(Operation $operation): Operation
@@ -379,7 +329,6 @@ final class OperationEngine
             add_filter('wp_insert_post_data', $dateGuard, PHP_INT_MAX, 3);
         }
 
-        $revisionMarker = $this->revisionMarker($operation);
         try {
             $handler->rollback($operation->target(), $operation->snapshot());
             $restored = method_exists($handler, 'verifyRollback')
@@ -397,7 +346,6 @@ final class OperationEngine
             $operation->setStatus('rollback_failed', 'asm_rollback_failed');
         } finally {
             if ($dateGuard !== null) { remove_filter('wp_insert_post_data', $dateGuard, PHP_INT_MAX); }
-            if ($revisionMarker !== null) { remove_action('_wp_put_post_revision', $revisionMarker); }
         }
 
         $this->store->save($operation);

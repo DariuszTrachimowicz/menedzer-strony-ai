@@ -4,10 +4,11 @@
 
 Poprawki po teście na żywej stronie i po uwagach sędziego do 2.10.1.
 
-- OperationEngine: rewizje wpisu docelowego zapisane podczas wykonania albo cofnięcia operacji `content.*` dostają znacznik `_asm_revision` z identyfikatorem operacji. Pomiar stanu przed cofnięciem pomija rewizję tylko wtedy, gdy jej operacja dotyczyła tego samego wpisu, wykonał ją ten sam operator i została cofnięta (`rolled_back`). Wcześniej po `content.update` i cofnięciu tej zmiany wpis miał tę samą treść, ale nowe rewizje, więc cofnięcie wcześniejszego `content.create` kończyło się `asm_conflict`. Rewizje redaktorów, rewizje operacji innego operatora, autozapisy, komentarze, załączniki i wpisy podrzędne nadal są w pomiarze i blokują cofnięcie. Rewizje powstałe w starszej wersji nie mają znacznika, więc operacje sprzed aktualizacji zachowują się jak dotąd.
+- OperationEngine: po `content.update` i cofnięciu tej zmiany wpis ma tę samą treść, ale nowe rewizje, więc cofnięcie wcześniejszego `content.create` kończy się `asm_conflict`. To zostaje: cofnięcie utworzenia usuwa wpis razem z historią, a pomijanie rewizji w pomiarze stanu okazało się w przeglądzie niebezpieczne dla cudzej historii (pięć rund sędziego, w każdej nowy przypadek). Zmienił się komunikat: mówi, że zmianą są też rewizje, komentarze i wpisy podrzędne, i wskazuje `content.delete`.
+- OperationEngine: błąd bazy przy odczycie komentarzy albo wpisów podrzędnych przerywa pomiar stanu (`asm_storage_failed`). Wcześniej błąd pierwszego z dwóch zapytań był kasowany przez drugie.
 - ContentResource (B-02): gdy zapisany slug ma sufiks liczbowy inny, niż nadałby teraz WordPress, weryfikacja zwraca stan nieustalony (`unknown`), a nie `failed`. Dotyczy ponownej weryfikacji przerwanej operacji po zwolnieniu zajętego adresu, także przy slugu skróconym do 200 znaków. Inny adres niż żądany to nadal `failed`.
 - AdminPage (B-03): wynik skanowania kopii spoza instalacji jest pamiętany przez 10 minut, osobno dla każdego katalogu magazynu i tożsamości instalacji. Po ręcznym sprzątaniu wiersz znika z takim opóźnieniem.
-- Testy: nieczytelny katalog kopii w `tests/storage/test-retention-shared.php` (B-01), łańcuch cofnięć, rewizje redaktora, dwóch operatorów, zagnieżdżony zapis innego wpisu, podrobiony znacznik, długi slug i slug po zwolnieniu adresu w `tests/integration/components-and-engine.php`.
+- Testy: nieczytelny katalog kopii w `tests/storage/test-retention-shared.php` (B-01), łańcuch cofnięć z komunikatem, błąd SQL przy pomiarze, długi slug i slug po zwolnieniu adresu w `tests/integration/components-and-engine.php`.
 
 ## 2.10.1, 13 grudnia 2026
 
