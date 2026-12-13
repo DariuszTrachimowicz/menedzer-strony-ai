@@ -4,7 +4,7 @@
 define('ASM_PLUGIN_FILE', dirname(__DIR__, 2) . '/ai-site-manager.php');
 function plugin_basename($file) { return 'ai-site-manager/ai-site-manager.php'; }
 function plugins_url($path, $file) { return 'https://example.test/wp-content/plugins/ai-site-manager/' . $path; }
-function get_site_transient($key) { return array('version' => '9.9.9', 'package' => 'https://example.test/p.zip', 'url' => 'https://example.test/r'); }
+function get_site_transient($key) { return array('version' => '9.9.9', 'package' => 'https://github.com/DariuszTrachimowicz/menedzer-strony-ai/releases/download/v9.9.9/ai-site-manager-9.9.9.zip', 'url' => 'https://example.test/r'); }
 require dirname(__DIR__, 2) . '/src/Updater.php';
 
 $update = ASM\Updater::check(false, array(), 'ai-site-manager/ai-site-manager.php');

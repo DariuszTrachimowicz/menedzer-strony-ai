@@ -3,7 +3,7 @@
 1. W WordPressie otwórz Menedżer Strony AI w menu kokpitu, zakładka Start. Skopiuj adres z instrukcji Claude.
 2. W Claude otwórz Customize, Connectors, Add custom connector. Wpisz nazwę strony i adres `{{MCP_URL}}`.
 3. Wybierz Continue, następnie Sign in now. Zaloguj się do WordPressa tej strony.
-4. Ekran zgody pokaże aplikację, adres powrotu i zakres. Domyślny Publiczny odczyt nie zmienia treści. Zakres Szkice lub Publikowanie wymaga istniejących uprawnień konta ASM.
+4. Ekran zgody pokaże aplikację, adres powrotu i zakres. Domyślny Publiczny odczyt nie zmienia treści. Zakres Praca nad szkicami lub Publikowanie wymaga istniejących uprawnień konta ASM.
 5. Wybierz Bezterminowo lub Do dnia i Zatwierdź dostęp. Odmowa nie tworzy dostępu.
 6. Włącz połączenie w rozmowie. Poproś: „Wywołaj wp_site_status i podaj adres oraz zakres dostępu. Niczego nie zmieniaj.” Sprawdź rzeczywiste użycie w WordPressie.
 

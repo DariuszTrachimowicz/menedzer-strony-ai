@@ -91,7 +91,7 @@ final class Endpoint {
                 if (!Policy::closed($params,['protocolVersion','capabilities','clientInfo'],['protocolVersion','capabilities','clientInfo']) || !is_string($params['protocolVersion']) || !is_object($params['capabilities']) || !is_object($params['clientInfo'])) { return self::rpcError($id,-32602,'Nieprawidłowa wersja lub parametry.',400); }
                 if (!is_string($params['clientInfo']->name??null) || !is_string($params['clientInfo']->version??null)) { return self::rpcError($id,-32602,'Nieprawidłowe dane klienta.',400); }
                 $negotiated=in_array($params['protocolVersion'],self::VERSIONS,true)?$params['protocolVersion']:self::VERSIONS[0];
-                $result=['protocolVersion'=>$negotiated,'capabilities'=>['tools'=>['listChanged'=>false]],'serverInfo'=>self::serverInfo(),'instructions'=>'Zakres dostępu jest przypisany do połączenia. Po niejasnym zapisie odczytaj status.'];
+                $result=['protocolVersion'=>$negotiated,'capabilities'=>['tools'=>['listChanged'=>false]],'serverInfo'=>self::serverInfo(),'instructions'=>Tools::INSTRUCTIONS];
             } elseif ($method==='ping' && !$params) { $result=(object)[];
             } elseif ($method==='tools/list' && !$params) { $result=['tools'=>Tools::schemas($c)];
             } elseif ($method==='tools/call') {
@@ -111,6 +111,8 @@ final class Endpoint {
                 if (!Connections::audit($c,$tool,$error?'denied':'completed',isset($out['action'])?($out['id']??''):'')) { return self::failure(Policy::error('storage',503)); }
                 if (!$error && !Connections::used($c,$tool==='wp_site_status')) { return self::failure(Policy::error('storage',503)); }
                 $result=['content'=>[['type'=>'text','text'=>wp_json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]],'isError'=>$error];
+                // Odczyt niesie treść osób trzecich: stała nota i znacznik pochodzenia, dane JSON bez zmian w drugim bloku.
+                if (!$error && in_array($tool,Tools::UNTRUSTED,true)) { array_unshift($result['content'],['type'=>'text','text'=>Tools::UNTRUSTED_NOTE]); $result['_meta']=['untrusted_content'=>true]; }
             } else { return self::rpcError($id,-32601,'Nieobsługiwana metoda.'); }
             if ($method!=='tools/call' && !Connections::used($c,false)) { return self::failure(Policy::error('storage',503)); }
             return self::response(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result]);

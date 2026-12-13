@@ -23,6 +23,20 @@ final class NativeBridge {
         'plugin.install'=>'plugins.install','plugin.update'=>'plugins.update','plugin.activate'=>'plugins.activate','plugin.deactivate'=>'plugins.activate','plugin.delete'=>'plugins.delete',
         'theme.install'=>'themes.install','theme.update'=>'themes.update','theme.activate'=>'themes.activate','theme.delete'=>'themes.delete'
     ];
+    // Model zgadywał nazwy pól, a zasoby pomijały nieznane; lista idzie do kontekstu przy każdym połączeniu, więc jedna linia na rodzinę.
+    private const FIELDS="\nPola: target zawsze ma type, do tego id (przy tworzeniu samo type); change zależy od akcji. Nieznane pole to błąd asm_unsupported_field. expected: {} albo {hash: precondition_hash}."
+        ."\ncontent.* (posts): create/update: post_type, post_status, post_title, post_content, post_excerpt, post_name, post_author, post_parent, menu_order, comment_status, ping_status, post_date, post_date_gmt, meta {klucz: wartość, null usuwa}, terms {taksonomia: [id albo nazwa]}; replace: field, old, new, expected_occurrences, content_hash; meta: meta_key, value albo delete: true; delete: bez force kosz, force: true usuwa trwale."
+        ."\nelementor.update (posts): path, old, new."
+        ."\nmenu.* (menus, id pozycji): create/update: menu_id, menu-item-title, menu-item-url, menu-item-type, menu-item-object, menu-item-object-id, menu-item-parent-id, menu-item-position, menu-item-target, menu-item-classes, menu-item-description, menu-item-attr-title, menu-item-xfn, menu-item-status; update scala z bieżącą pozycją; delete: {}."
+        ."\noption.* (options, id = nazwa opcji): update: value, autoload (bez value wartość zostaje); replace_secret: value; delete: {}."
+        ."\nuser.* (users): create/update: user_login, user_email, user_url, display_name, nickname, first_name, last_name, description, role (create także user_pass); change_password: user_pass; delete: reassign (id innego konta)."
+        ."\ncomment.* (comments): update: comment_content, comment_approved, comment_author, comment_author_email, comment_author_url, comment_parent, comment_post_ID; delete: bez force kosz, force: true usuwa trwale."
+        ."\nmedia.* (media): create: staging_token z wp_media_stage, parent_id, description; replace: staging_token; update: title, caption, alt, description; crop: size, x, y, width, height; delete: {}."
+        ."\nfile.* (files, target.path): create/write: content; patch: old, new, expected_occurrences; move: destination; delete: {}."
+        ."\ndatabase.execute (database): sql, backup_query, rollback_sql [..], expected_rows, expected_rows_hash, expected_affected_rows, verification_query, verification_hash."
+        ."\nplugin.* i theme.* (plugins, themes; id jak w odczycie): install: slug; update: version; activate/deactivate: network; delete: {}."
+        ."\ncron.* (cron; target: hook, timestamp, args): schedule: hook, timestamp, schedule, args; run i delete: {}."
+        ."\ncache.purge (cache): scope = all, object, litespeed albo w3_total_cache. core.update (core): version, locale. popup.update (popup, id main albo bar): pola z odczytu zasobu.";
     public static function configure(OperationEngine $engine): void { self::$engine=$engine; }
     public static function schemas(): array {
         $s=['type'=>'string']; $o=['type'=>'object','additionalProperties'=>true];
@@ -34,7 +48,7 @@ final class NativeBridge {
             'wp_resource_get'=>['Odczytuje natywny zasób z redakcją sekretów, metadanymi i taksonomiami.',['type'=>$type,'id'=>['type'=>['string','integer']]]],
             'wp_search'=>['Szuka w natywnych obszarach ASM z filters.',['areas'=>['type'=>'array','items'=>$s],'needle'=>$s,'filters'=>$o]],
             'wp_media_stage'=>['Pobiera obraz przez HTTPS do prywatnego stagingu. Token jest przypisany do tego połączenia.',['url'=>$s]],
-            'wp_operation_preview'=>['Najpierw odczytaj zasób. Podgląd tworzy niezmienny plan ważny 24 godziny; potem execute, po niejasnej odpowiedzi status.',['action'=>['type'=>'string','enum'=>array_keys(self::ACTIONS)],'target'=>$o,'change'=>$o,'expected'=>$o,'verification'=>$o]],
+            'wp_operation_preview'=>['Najpierw odczytaj zasób. Podgląd tworzy niezmienny plan ważny 24 godziny i nie zmienia strony; potem execute, po niejasnej odpowiedzi status.'.self::FIELDS,['action'=>['type'=>'string','enum'=>array_keys(self::ACTIONS)],'target'=>$o,'change'=>$o,'expected'=>$o,'verification'=>$o]],
             'wp_operation_execute'=>['Wykonuje własny podgląd raz. Po niejasnej odpowiedzi użyj status, bez nowego zapisu.',['operation_id'=>$s,'confirm'=>['type'=>'boolean','const'=>true],'idempotency_key'=>['type'=>'string','minLength'=>1,'maxLength'=>128]]],
             'wp_operation_status'=>['Odczytuje własny stan bez ponawiania mutacji. unknown nie potwierdza sukcesu.',['operation_id'=>$s]],
             'wp_operation_rollback'=>['Cofa własną zmianę tylko przy mierzalnym, niezmienionym stanie. Nieodwracalne efekty wymagają ręcznej naprawy.',['operation_id'=>$s,'confirm'=>['type'=>'boolean','const'=>true]]]
@@ -116,7 +130,7 @@ final class NativeBridge {
                 if($wpdb->update(Connections::table('operations'),['execution_key'=>$key],['id'=>$row['id']])===false) { return Policy::error('storage',503); }
                 $op=self::$engine->execute($row['id'],'mcp-full:'.$key);
             } elseif($name==='wp_operation_rollback') {
-                if($op->status()==='verified' && $op->afterHash()!==null) { $allowed=self::authorizeRollback($op); if(is_wp_error($allowed)) { return $allowed; } }
+                if(in_array($op->status(),['verified','failed'],true) && $op->afterHash()!==null) { $allowed=self::authorizeRollback($op); if(is_wp_error($allowed)) { return $allowed; } }
                 $op=self::$engine->rollback($row['id']);
             }
             if($op->id()!==$row['id']) { return Policy::error('storage',503); }
@@ -194,6 +208,6 @@ final class NativeBridge {
         return $wpdb->insert(Connections::table('operations'),['id'=>$id,'connection_id'=>$c['id'],'owner_id'=>$c['owner_id'],'plan'=>'{}','plan_hash'=>$hash,'action'=>$action,'status'=>$status,'expires_at'=>$expires,'created_at'=>time(),'pre_hash'=>'','before_fp'=>''])===1;
     }
     private static function dto(Operation $op,int $expires): array {
-        return ['id'=>$op->id(),'action'=>$op->action(),'target'=>array_intersect_key($op->target(),array_flip(['type','id','path','hook','timestamp','menu_id'])),'status'=>$op->status(),'error_code'=>$op->errorCode(),'precondition_hash'=>$op->preconditionHash(),'expires_at'=>$expires,'changed_fields'=>array_keys($op->change()),'rollback_available'=>$op->status()==='verified' && $op->afterHash()!==null];
+        return ['id'=>$op->id(),'action'=>$op->action(),'target'=>array_intersect_key($op->target(),array_flip(['type','id','path','hook','timestamp','menu_id'])),'status'=>$op->status(),'error_code'=>$op->errorCode(),'precondition_hash'=>$op->preconditionHash(),'expires_at'=>$expires,'changed_fields'=>array_keys($op->change()),'rollback_available'=>in_array($op->status(),['verified','failed'],true) && $op->afterHash()!==null];
     }
 }

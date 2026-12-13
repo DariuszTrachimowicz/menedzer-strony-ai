@@ -28,13 +28,65 @@ final class Updater
         // Ostatni priorytet: część wtyczek (np. CMS Portal motywów CMSSuperHeroes, priorytet 20) zwraca false
         // dla każdego obcego sluga i kasuje dane okna "Zobacz szczegóły" podane wcześniej.
         add_filter('plugins_api', array(self::class, 'info'), PHP_INT_MAX, 3);
+        add_filter('upgrader_pre_download', array(self::class, 'download'), 10, 2);
+        add_filter('upgrader_source_selection', array(self::class, 'source'), 10, 4);
+    }
+
+    private static function own(string $package): bool
+    {
+        return self::repo() !== '' && preg_match('~^https://github\.com/' . preg_quote(self::repo(), '~') . '/releases/download/v(\d+\.\d+\.\d+)/ai-site-manager-\1\.zip$~D', $package) === 1;
+    }
+
+    /**
+     * Suma kontrolna własnej paczki: build.py zapisuje obok plik .sha256, wydanie go dołącza.
+     * Chroni przed uszkodzoną albo podmienioną w drodze paczką, nie przed przejęciem konta wydającego (do tego potrzebny podpis).
+     * Starsze wydania nie mają pliku sumy: wtedy WordPress pobiera paczkę jak dotąd.
+     * @param mixed $reply @param mixed $package
+     */
+    public static function download($reply, $package)
+    {
+        if ($reply !== false || ! is_string($package) || ! self::own($package)) {
+            return $reply;
+        }
+        $sum = wp_remote_get($package . '.sha256', array('timeout' => 15));
+        if (is_wp_error($sum) || wp_remote_retrieve_response_code($sum) !== 200 || preg_match('/^[a-f0-9]{64}\b/', trim((string) wp_remote_retrieve_body($sum)), $match) !== 1) {
+            return $reply;
+        }
+        $file = download_url($package, 300);
+        if (is_wp_error($file)) {
+            return $file;
+        }
+        if (! hash_equals($match[0], (string) hash_file('sha256', $file))) {
+            @unlink($file);
+            return new \WP_Error('asm_update_checksum', 'Suma kontrolna pobranej paczki Menedżera Strony AI nie zgadza się z sumą z wydania. Aktualizacja została przerwana, strona działa na dotychczasowej wersji.');
+        }
+        return $file;
+    }
+
+    /**
+     * Paczka musi rozpakować się do katalogu, w którym wtyczka już leży. Inaczej WordPress usunąłby stary katalog,
+     * wgrał nowy pod inną nazwą i zostawił wtyczkę wyłączoną. Błąd pada przed usunięciem czegokolwiek.
+     * @param mixed $source @param mixed $remote @param mixed $upgrader @param mixed $extra
+     */
+    public static function source($source, $remote = null, $upgrader = null, $extra = array())
+    {
+        $own = plugin_basename(ASM_PLUGIN_FILE);
+        if (is_wp_error($source) || ! is_array($extra) || ($extra['plugin'] ?? '') !== $own) {
+            return $source;
+        }
+        $expected = dirname($own);
+        if (basename((string) $source) !== $expected || ! is_file(rtrim((string) $source, '/\\') . '/ai-site-manager.php')) {
+            return new \WP_Error('asm_update_directory', 'Paczka aktualizacji Menedżera Strony AI nie rozpakowuje się do katalogu „' . $expected . '” z plikiem ai-site-manager.php. Aktualizacja została przerwana, strona działa na dotychczasowej wersji. Wtyczka powinna leżeć w katalogu ai-site-manager.');
+        }
+        return $source;
     }
 
     /** @return array{version:string,package:string,url:string}|null */
     public static function release(bool $fresh = false): ?array
     {
         $cached = get_site_transient(self::CACHE);
-        if (! $fresh && is_array($cached)) {
+        // Pamięć leży w bazie, którą połączenie pełne może zmienić: obcy adres paczki traktujemy jak brak pamięci.
+        if (! $fresh && is_array($cached) && (! $cached || self::own((string) ($cached['package'] ?? '')))) {
             return $cached ?: null;
         }
         $release = array();
