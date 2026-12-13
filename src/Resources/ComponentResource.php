@@ -45,6 +45,8 @@ final class ComponentResource
         $items = array();
         $active = get_stylesheet();
         foreach (wp_get_themes() as $slug => $theme) {
+            // Katalog motywu o nazwie z samych cyfr PHP zamienia w kluczu tablicy na liczbę.
+            $slug = (string) $slug;
             $items[] = array(
                 'id' => $slug,
                 'name' => $theme->get('Name'),
@@ -83,7 +85,9 @@ final class ComponentResource
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono komponentu o tym identyfikatorze. Podaj id z listy (wtyczka: katalog/plik.php).');
         }
         // Usunięcie uruchamia uninstall.php, czyli kasuje tabele i kopie w trakcie własnej operacji.
-        if ($this->type === 'plugin' && in_array($this->action, array('delete', 'deactivate'), true) && $id === plugin_basename(ASM_PLUGIN_FILE)) {
+        // Także po rzeczywistej ścieżce: do tego samego katalogu może prowadzić dowiązanie o innej nazwie.
+        if ($this->type === 'plugin' && in_array($this->action, array('delete', 'deactivate'), true)
+            && ($id === plugin_basename(ASM_PLUGIN_FILE) || realpath($path) === realpath(dirname(ASM_PLUGIN_FILE)))) {
             throw new OperationFailure('asm_component_protected', 'Menedżera Strony AI nie wyłącza się ani nie usuwa przez połączenie AI. Zrób to w panelu WordPressa.');
         }
         $singleFile = ! is_dir($path);

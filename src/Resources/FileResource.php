@@ -167,8 +167,8 @@ final class FileResource
             throw new OperationFailure('asm_file_unreadable', 'Nie można odczytać pliku przed zapisem.');
         }
         $content = $this->plannedContent($current, $change);
-        $this->atomicWrite($resolved, $content, (int) ($snapshot['permissions'] ?? 0644));
-        $this->written[$resolved] = hash('sha256', $content);
+        $this->atomicWrite($resolved, $content, (int) ($snapshot['permissions'] ?? 0644), $this->mode === 'create');
+        $this->written[$resolved . '|' . md5(serialize($change))] = hash('sha256', $content);
     }
 
     /** Brak wymaganego pola albo nieznane pole to błąd przed zapisem, nie pusty plik. */
@@ -239,8 +239,9 @@ final class FileResource
         }
         $content = file_get_contents($resolved);
         // W tym samym żądaniu znamy pełną treść po zmianie: porównujemy całość, nie liczbę wystąpień.
-        if (isset($this->written[$resolved])) {
-            return is_string($content) && hash_equals($this->written[$resolved], hash('sha256', $content));
+        $written = $this->written[$resolved . '|' . md5(serialize($change))] ?? null;
+        if ($written !== null) {
+            return is_string($content) && hash_equals($written, hash('sha256', $content));
         }
         if ($this->mode === 'patch') {
             // Pusty new to usunięcie fragmentu: wtedy sprawdzamy, że old zniknął.
@@ -302,7 +303,7 @@ final class FileResource
         return $destination instanceof \WP_Error && $destination->get_error_code() === 'asm_path_not_found';
     }
 
-    private function atomicWrite(string $path, string $content, int $permissions): void
+    private function atomicWrite(string $path, string $content, int $permissions, bool $exclusive = false): void
     {
         $directory = dirname($path);
         if (! is_dir($directory) && ! mkdir($directory, 0755, true) && ! is_dir($directory)) {
@@ -318,7 +319,13 @@ final class FileResource
             throw new OperationFailure('asm_file_write_failed', 'Nie udało się zapisać pliku tymczasowego.');
         }
         chmod($temporary, $permissions > 0 ? $permissions : 0644);
-        if (! rename($temporary, $path)) {
+        // Tworzenie: link() nie zastąpi pliku, który ktoś założył po naszym sprawdzeniu (rename by go nadpisał).
+        if ($exclusive && @link($temporary, $path)) {
+            @unlink($temporary);
+        } elseif ($exclusive && file_exists($path)) {
+            @unlink($temporary);
+            throw new OperationFailure('asm_file_exists', 'Plik już istnieje. Istniejący plik zmienia się akcją file.write albo file.patch.');
+        } elseif (! rename($temporary, $path)) {
             @unlink($temporary);
             throw new OperationFailure('asm_file_write_failed', 'Nie udało się atomowo zatwierdzić pliku.');
         }

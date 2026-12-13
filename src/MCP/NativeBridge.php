@@ -34,7 +34,7 @@ final class NativeBridge {
         ."\nmedia.* (media): create: staging_token z wp_media_stage, parent_id, title, caption, alt, description; replace: staging_token i te same pola opisu; update: title, caption, alt, description; crop: size, x, y, width, height; delete: {}."
         ."\nfile.* (files, target.path): create/write: content; patch: old, new, expected_occurrences; move: destination; delete: {}."
         ."\ndatabase.execute (database): sql, backup_query, rollback_sql [..], expected_rows, expected_rows_hash, expected_affected_rows, verification_query, verification_hash."
-        ."\nplugin.* i theme.* (plugins, themes; id jak w odczycie): install: slug; update: version; activate: network; plugin.deactivate: network; delete: {}. Menedżera Strony AI nie da się tu wyłączyć ani usunąć."
+        ."\nplugin.* i theme.* (plugins, themes; id jak w odczycie): install: slug; update: version; plugin.activate i plugin.deactivate: network; theme.activate: {}; delete: {}. Menedżera Strony AI nie da się tu wyłączyć ani usunąć."
         ."\ncron.* (cron; target: hook, timestamp, args): schedule: hook, timestamp, schedule, args; run i delete: {}."
         ."\ncache.purge (cache): scope = all, object, litespeed albo w3_total_cache. core.update (core): version, locale. popup.update (popup, id main albo bar): pola z odczytu zasobu.";
     public static function configure(OperationEngine $engine): void { self::$engine=$engine; }

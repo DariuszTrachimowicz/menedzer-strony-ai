@@ -38,6 +38,8 @@ final class FakeResource
     public $verify = true;
     public bool $snapshotFails = false;
     public bool $applyFails = false;
+    public bool $refuses = false;
+    public function wrote(): bool { return $this->applied > 0; }
 
     public function snapshot(array $target): array
     {
@@ -47,6 +49,7 @@ final class FakeResource
     }
     public function apply(array $target, array $change): void
     {
+        if ($this->refuses) { throw new OperationFailure('asm_fake_refused', 'Odmowa przed zapisem.'); }
         $this->applied++;
         $this->state[(string) ($target['id'] ?? '')] = $change['value'];
         if ($this->applyFails) { throw new OperationFailure('asm_fake_partial', 'Zapis częściowy.'); }
@@ -84,7 +87,7 @@ foreach (array('option.update', 'cron.schedule', 'file.move', 'content.create') 
 $engine = new OperationEngine($registry, $store, new LockManager($locks));
 $req = static fn(string $action = 'option.update', $value = 'nowe', array $target = array('type' => 'options', 'id' => 'a')): array
     => array('action' => $action, 'target' => $target, 'change' => array('value' => $value));
-$reset = static function () use ($res): void { $res->state = array('a' => 'stare'); $res->verify = true; $res->applyFails = false; $res->snapshotFails = false; $res->applied = 0; };
+$reset = static function () use ($res): void { $res->state = array('a' => 'stare'); $res->verify = true; $res->applyFails = false; $res->refuses = false; $res->snapshotFails = false; $res->applied = 0; };
 
 foreach (array(true, false) as $guarded) {
     $mode = $guarded ? 'MCP' : 'REST';
@@ -96,6 +99,12 @@ foreach (array(true, false) as $guarded) {
     assert($op->afterHash() !== null && $engine->rollbackAvailable($op), "$mode: failed po zapisie ma stan po");
     assert($engine->rollback($op->id())->status() === 'rolled_back' && $res->state['a'] === 'stare', "$mode: cofnięcie z failed");
     fails(fn() => $engine->rollback($op->id()), 'asm_rollback_unavailable');
+
+    // Odmowa przed zapisem: stan zmienił ktoś inny, cofnięcie go nie rusza.
+    $reset(); $res->refuses = true;
+    $op = $engine->execute($engine->preview($req(), 1, $guarded)->id(), "k1b-$mode");
+    $res->state['a'] = 'cudza zmiana';
+    assert($op->status() === 'failed' && $op->afterHash() === null && ! $engine->rollbackAvailable($op), "$mode: odmowa bez cofnięcia");
 
     // 2. verify rzuca wyjątek, apply rzuca po częściowym zapisie: też da się cofnąć.
     foreach (array('verify', 'apply') as $where) {

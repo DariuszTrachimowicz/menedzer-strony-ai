@@ -159,7 +159,13 @@ final class OptionResource
         }
         $this->assertChange($name, $change);
         if ($this->mode === 'delete') {
-            delete_option($name);
+            // Usunięcie opcji, której nie ma, nie jest zmianą: cofnięcie takiej operacji skasowałoby opcję założoną później.
+            if (! $this->snapshot($target)['exists']) {
+                throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono opcji.');
+            }
+            if (! delete_option($name)) {
+                throw new OperationFailure('asm_option_delete_failed', 'Nie udało się usunąć opcji.');
+            }
             return;
         }
         // Odczyt ukrywa hasła jako [REDACTED]; zapis takiej wartości z powrotem skasowałby prawdziwe hasło.

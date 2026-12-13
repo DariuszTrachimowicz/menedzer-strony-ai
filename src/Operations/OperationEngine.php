@@ -172,10 +172,10 @@ final class OperationEngine
             } catch (\Throwable $error) {
                 $operation->setStatus('failed', 'asm_execution_failed');
             }
-            // Stan „po” mierzymy po zakończonym zapisie (także gdy weryfikacja zawiodła) i po błędzie w trakcie zapisu zasobu,
-            // który istniał. Gdy zasobu przed operacją nie było, a zapis się nie skończył (np. asm_file_exists), zmierzony
-            // stan może należeć do kogoś innego i cofnięcie skasowałoby cudze dane.
-            if (($applied || ($operation->snapshot()['exists'] ?? true) !== false) && $this->canGuard($operation) && $operation->rollbackSnapshotSafe()) {
+            // Stan „po” mierzymy po zakończonym zapisie (także gdy weryfikacja zawiodła) i po błędzie, gdy zasób sam zgłasza,
+            // że zdążył coś zapisać (wrote). Po odmowie przed zapisem zmierzony stan może należeć do kogoś innego
+            // i cofnięcie skasowałoby albo nadpisało cudze dane.
+            if (($applied || (method_exists($handler, 'wrote') && $handler->wrote())) && $this->canGuard($operation) && $operation->rollbackSnapshotSafe()) {
                 try {
                     $operation->setAfterHash($this->stateHash($operation));
                 } catch (\Throwable $error) {
@@ -205,7 +205,9 @@ final class OperationEngine
         // Tylko ponowna weryfikacja skutku: zapisu nie powtarzamy. Część akcji nie zostawia śladu, który da się
         // sprawdzić w innym żądaniu (liczba zmienionych wierszy, kadr o tych samych wymiarach): ich wynik zostaje nieustalony.
         $change = $operation->change();
-        $noProof = in_array($operation->action(), array('database.execute', 'media.crop', 'cache.purge', 'cron.run'), true)
+        // SQL z zapytaniem weryfikującym i oczekiwanym skrótem ma trwały dowód.
+        $noProof = in_array($operation->action(), array('media.crop', 'cache.purge', 'cron.run'), true)
+            || ($operation->action() === 'database.execute' && (empty($change['verification_query']) || empty($change['verification_hash'])))
             || (in_array($operation->action(), array('plugin.update', 'theme.update'), true) && empty($change['version']));
         try {
             $verified = $noProof ? null : $this->requireHandler($operation)->verify(

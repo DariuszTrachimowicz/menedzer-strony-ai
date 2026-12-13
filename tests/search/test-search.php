@@ -102,9 +102,9 @@ $db->rows = array(
 $meta = $search->search(array('database'), 'abcdef', array('query' => 'SELECT * FROM wp_usermeta LIMIT 50'));
 assert($meta[0]['context'] === '[REDACTED]' && $meta[1]['context'] === 'abcdef', 'ukryty tylko wiersz z kluczem sekretu');
 assert($search->search(array('database'), 'x', array('query' => 'SELECT token_hash FROM wp_asm_mcp_connections LIMIT 5'))[0]['resource_type'] === 'search_error', 'tabela połączeń poza wyszukiwarką, odmowa widoczna w wyniku');
-// Słowo-sekret w szukanej wartości nie ukrywa wyników, w nazwie kolumny tak.
+// Słowo-sekret w dowolnym miejscu zapytania ukrywa wyniki: celowo zachowawczo.
 $db->rows = array(array('post_title' => 'abcdef'));
-assert($search->search(array('database'), 'abcdef', array('query' => "SELECT post_title FROM wp_posts WHERE post_content LIKE '%password%' LIMIT 5"))[0]['context'] === 'abcdef');
+assert($search->search(array('database'), 'abcdef', array('query' => "SELECT option_value AS post_title FROM wp_options WHERE option_name = 'stripe_secret_key' LIMIT 5"))[0]['context'] === '[REDACTED]', 'nazwa sekretu w warunku też ukrywa wynik');
 assert($search->search(array('database'), 'abcdef', array('query' => 'SELECT user_pass AS post_title FROM wp_users LIMIT 5'))[0]['context'] === '[REDACTED]');
 
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.

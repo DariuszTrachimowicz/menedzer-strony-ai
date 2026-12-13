@@ -35,8 +35,8 @@ final class DatabaseSearchSource
             return array();
         }
         // Alias (user_pass AS b) zmienia nazwę kolumny, więc sekretu szukamy też w treści zapytania i w kluczu wiersza.
-        // Napisy w cudzysłowach to szukane wartości, nie nazwy pól: szukanie słowa „password” we wpisach nie ukrywa wyników.
-        $tainted = \ASM\Resources\SecretDetector::isSecretName((string) preg_replace('/\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"/s', "''", $query));
+        // Celowo cała treść zapytania, także napisy: nazwa opcji albo klucza meta z hasłem stoi zwykle w warunku WHERE.
+        $tainted = \ASM\Resources\SecretDetector::isSecretName($query);
         $records = array();
         foreach ($rows as $index => $row) {
             $rowSecret = $tainted || \ASM\Resources\SecretDetector::isSecretName((string) ($row['meta_key'] ?? '') . ' ' . (string) ($row['option_name'] ?? ''));

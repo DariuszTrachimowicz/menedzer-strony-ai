@@ -109,18 +109,29 @@ final class MenuResource
         if ($state !== null) {
             $this->before[$itemId] = $state;
         }
-        $result = wp_update_nav_menu_item($menuId, $this->mode === 'create' ? 0 : $itemId, wp_slash($args));
+        // Pozycję 0 WordPress czyta jako „na koniec menu”: bez prośby o przeniesienie zapisane 0 zostaje, już w samym zapisie.
+        $keepZero = $state !== null && $state['menu-item-position'] === 0 && ! array_key_exists('menu-item-position', $this->fields($change));
+        $zero = static function (array $data, array $post) use ($itemId): array {
+            if ((int) ($post['ID'] ?? 0) === $itemId) {
+                $data['menu_order'] = 0;
+            }
+            return $data;
+        };
+        if ($keepZero) {
+            add_filter('wp_insert_post_data', $zero, 10, 2);
+        }
+        try {
+            $result = wp_update_nav_menu_item($menuId, $this->mode === 'create' ? 0 : $itemId, wp_slash($args));
+        } finally {
+            if ($keepZero) {
+                remove_filter('wp_insert_post_data', $zero, 10);
+            }
+        }
         if (is_wp_error($result)) {
             throw new OperationFailure($result->get_error_code(), $result->get_error_message());
         }
         if (! $result) {
             throw new OperationFailure('asm_menu_write_failed', 'Nie udało się zapisać pozycji menu.');
-        }
-        // Pozycję 0 WordPress czyta jako „na koniec menu”: bez prośby o przeniesienie przywracamy zapisane 0.
-        if ($state !== null && $state['menu-item-position'] === 0 && ! array_key_exists('menu-item-position', $this->fields($change))) {
-            global $wpdb;
-            $wpdb->update($wpdb->posts, array('menu_order' => 0), array('ID' => $itemId));
-            clean_post_cache($itemId);
         }
         return $this->mode === 'create' ? array('target' => array('id' => (int) $result)) : null;
     }

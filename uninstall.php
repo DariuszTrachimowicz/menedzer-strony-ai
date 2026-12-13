@@ -12,6 +12,11 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
+// Usuwana jest inna kopia wtyczki niż ta, która właśnie działa (drugi katalog, stara paczka): dane zostają.
+if (defined('ASM_PLUGIN_FILE') && realpath(dirname(ASM_PLUGIN_FILE)) !== realpath(__DIR__)) {
+    return;
+}
+
 global $wpdb;
 
 // Nowy identyfikator instalacji zmienia wiązanie, więc stare tokeny przestają działać. Nie usuwamy go:

@@ -11,6 +11,14 @@ final class ContentResource
     /** @var array<string,string> Treść pola po content.replace, do weryfikacji w tym samym żądaniu. */
     private array $replaced = array();
 
+    /** Czy apply zdążył zapisać wpis, zanim rzucił błąd (meta albo terminy po udanym wp_update_post). */
+    private bool $wrote = false;
+
+    public function wrote(): bool
+    {
+        return $this->wrote;
+    }
+
     /**
      * Pola SEO, które mają w nazwie „key”, ale nie są sekretem (fraza kluczowa).
      * Tylko dokładne nazwy: reszta reguły redakcji zostaje bez zmian.
@@ -162,6 +170,7 @@ final class ContentResource
 
     public function apply(array $target, array $change)
     {
+        $this->wrote = false;
         if ($this->mode === 'create' || $this->mode === 'update') {
             $this->assertSupportedChange($change);
         }
@@ -220,6 +229,7 @@ final class ContentResource
         } elseif (! get_post($postId)) {
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono wpisu.');
         }
+        $this->wrote = true;
         $this->applyChangeMeta($postId, $change);
         $this->assignTerms($postId, $terms);
         return null;
@@ -247,7 +257,7 @@ final class ContentResource
         if ($key === 'post_name') {
             $slug = sanitize_title($value);
             // Pusty slug WordPress wylicza sam, zajęty dostaje sufiks liczbowy.
-            return ($slug === '' && $stored !== '') || $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
+            return $slug === '' ? $stored !== '' : $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
         }
         if ($key === 'post_date' || $key === 'post_date_gmt') {
             $date = $value === '' ? false : date_create($value);
