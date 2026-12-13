@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.1, 13 grudnia 2026
+
+Domknięcie ograniczeń zgłoszonych w ostatniej rundzie sędziego przed wydaniem 2.10.0.
+
+- Retention (A-01): w `ASM_PRIVATE_STORAGE` sprzątanie usuwa wyłącznie katalogi ze znacznikiem tej instalacji i tego adresu strony, także wtedy, gdy operacja właśnie znika z tabeli. Wcześniej klon ze skopiowaną bazą mógł po 30 dniach usunąć nieoznaczoną kopię produkcji (sprzed 2.10.0), bo miał w bazie ten sam identyfikator operacji. Skutek uboczny: kopie bez znacznika w `ASM_PRIVATE_STORAGE` nie znikają już same i trzeba je usunąć ręcznie. Domyślny magazyn (osobny dla adresu strony) działa jak dotąd.
+- PrivateStorage (A-02): nowa diagnostyka `unmanaged()` liczy katalogi kopii, których instalacja nie sprząta (inna instalacja, adres strony sprzed zmiany domeny, w `ASM_PRIVATE_STORAGE` także kopie bez znacznika). Liczbę i rozmiar pokazuje ekran „Stan systemu” oraz błąd `asm_storage_full`. Wtyczka nie przejmuje takich kopii sama, bo zmiany domeny nie da się odróżnić od klonu strony.
+- FileResource: `file.move` odmawia (`asm_file_move_target_invalid`), gdy miejsce docelowe zajmuje zerwane dowiązanie symboliczne. Wcześniej je zastępował.
+- ContentResource: weryfikacja `post_name` przyjmuje sufiks liczbowy tylko wtedy, gdy zgadza się z wynikiem `wp_unique_post_slug`. Wcześniej każdy zapis w rodzaju `slug-7` dawał `verified`.
+- Testy: `tests/storage/test-retention-shared.php` (klon ze skopiowanymi identyfikatorami operacji, zmiana domeny przy tym samym magazynie), przypadki w testach treści, plików i w `tests/integration/trash-and-replace.php`.
+
 ## 2.10.0, 13 grudnia 2026
 
 * Kopie w `ASM_PRIVATE_STORAGE` są przypisane do instalacji i adresu strony. Klon strony (staging) ze wspólnym katalogiem kopii nie usuwa kopii produkcji przy sprzątaniu ani przy odinstalowaniu. Kopie bez znacznika w takim katalogu zostają po odinstalowaniu i usuwa się je ręcznie. Ograniczenia: klon z tym samym adresem strony co oryginał nie jest odróżniany; kopie sprzed 2.10.0 (bez znacznika) klon nadal może usunąć przy sprzątaniu po 30 dniach, jak w 2.9.6; po zmianie adresu strony wcześniejsze kopie w `ASM_PRIVATE_STORAGE` nie są sprzątane automatycznie.

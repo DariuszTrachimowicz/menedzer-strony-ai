@@ -132,7 +132,7 @@ final class Plugin
         Migration::run();
         Updater::hooks();
         if (is_admin()) {
-            (new AdminPage($audit, $storage !== null))->hooks();
+            (new AdminPage($audit, $storage !== null, $storage))->hooks();
         }
     }
 

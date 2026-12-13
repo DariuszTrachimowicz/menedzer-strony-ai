@@ -72,8 +72,9 @@ final class Retention
             $operationId = (string) preg_replace('/-after$/', '', $name);
             // Kopie usuniętych właśnie operacji znikają od razu; inne katalogi bez operacji (wgrane pliki,
             // przerwane podglądy) po dobie, żeby nie usunąć kopii podglądu, który właśnie powstaje. W ręcznie wskazanym
-            // magazynie (może być wspólny albo zawierać cudze katalogi) tylko te ze znacznikiem tej instalacji.
-            if (isset($removed[$operationId]) || (! isset($live[$operationId]) && $modified < $orphanCutoff && ($storage->owned($name) || ! defined('ASM_PRIVATE_STORAGE')))) {
+            // magazynie (może być wspólny albo zawierać cudze katalogi) tylko te ze znacznikiem tej instalacji:
+            // klon ma w bazie te same identyfikatory operacji co produkcja, więc sam identyfikator nie dowodzi własności.
+            if ($storage->managed($name) && (isset($removed[$operationId]) || (! isset($live[$operationId]) && $modified < $orphanCutoff))) {
                 $storage->remove($name);
             }
         }

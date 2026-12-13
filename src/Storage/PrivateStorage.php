@@ -83,6 +83,35 @@ final class PrivateStorage
         return $owner !== '' && $this->ownerOf($name) === $owner;
     }
 
+    /** Czy sprzątanie i odinstalowanie mogą usunąć ten katalog: własny znacznik, a w domyślnym magazynie także brak znacznika. */
+    public function managed(string $name): bool
+    {
+        return $this->owned($name) || (! defined('ASM_PRIVATE_STORAGE') && $this->ownerOf($name) === '');
+    }
+
+    /**
+     * Katalogi kopii, których ta instalacja nie sprząta (inna instalacja, adres strony sprzed zmiany domeny,
+     * w ASM_PRIVATE_STORAGE także kopie bez znacznika), a które liczą się do limitu magazynu.
+     *
+     * @return array{directories:int,bytes:int}
+     */
+    public function unmanaged(): array
+    {
+        $result = array('directories' => 0, 'bytes' => 0);
+        foreach ((array) scandir($this->root) as $name) {
+            $name = (string) $name;
+            $path = $this->root . DIRECTORY_SEPARATOR . $name;
+            if ($name === '.' || $name === '..' || ! preg_match('/^[A-Za-z0-9._-]+$/', $name) || ! is_dir($path) || is_link($path) || $this->managed($name)) {
+                continue;
+            }
+            $result['directories']++;
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)) as $item) {
+                $result['bytes'] += $item->isFile() && ! $item->isLink() ? (int) @filesize($item->getPathname()) : 0;
+            }
+        }
+        return $result;
+    }
+
     /** Usuwa pliki ochronne i sam magazyn, jeśli nie ma w nim już nic innego (odinstalowanie). */
     public function removeIfEmpty(): void
     {
@@ -101,6 +130,16 @@ final class PrivateStorage
         }
     }
 
+    /** @param array{directories:int,bytes:int} $unmanaged */
+    public static function unmanagedNotice(array $unmanaged): string
+    {
+        return sprintf(
+            'W magazynie kopii są katalogi, których ta instalacja nie sprząta: %d (%d MB). Należą do innej instalacji, do adresu strony sprzed zmiany domeny albo nie mają znacznika. Jeśli nie są potrzebne, usuń je ręcznie z katalogu magazynu.',
+            $unmanaged['directories'],
+            (int) ceil($unmanaged['bytes'] / 1048576)
+        );
+    }
+
     /** @param callable(string):bool $write Zapisuje treść do pliku tymczasowego. */
     private function commit(string $operationId, string $relativeName, int $size, callable $write): string
     {
@@ -116,7 +155,9 @@ final class PrivateStorage
         $existing = $this->root . DIRECTORY_SEPARATOR . $operationId . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, ltrim($relativeName, './'));
         $replaced = is_file($existing) ? (int) filesize($existing) : 0;
         if ($this->usage() + $size - $replaced > $totalLimit) {
-            throw new OperationFailure('asm_storage_full', sprintf('Magazyn kopii przekroczyłby limit %d MB (stała ASM_STORAGE_MAX_BYTES). Kopie starsze niż 30 dni znikają same. Operacja nie została wykonana.', (int) floor($totalLimit / 1048576)));
+            $foreign = $this->unmanaged();
+            throw new OperationFailure('asm_storage_full', sprintf('Magazyn kopii przekroczyłby limit %d MB (stała ASM_STORAGE_MAX_BYTES). Kopie starsze niż 30 dni znikają same. Operacja nie została wykonana.', (int) floor($totalLimit / 1048576))
+                . ($foreign['directories'] > 0 ? ' ' . self::unmanagedNotice($foreign) : ''));
         }
 
         $relativeName = ltrim($relativeName, './');

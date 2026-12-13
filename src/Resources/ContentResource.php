@@ -284,7 +284,9 @@ final class ContentResource
                 // Bez tytułu dającego slug rdzeń bierze identyfikator wpisu.
                 $slug = (string) sanitize_title((string) $post->post_title, (string) $post->ID);
             }
-            return $slug !== '' && ($stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1);
+            // Sufiks liczbowy tylko wtedy, gdy WordPress naprawdę by go nadał (slug zajęty przez inny wpis).
+            return $slug !== '' && ($stored === $slug
+                || $stored === wp_unique_post_slug($slug, (int) $post->ID, (string) $post->post_status, (string) $post->post_type, (int) ($post->post_parent ?? 0)));
         }
         if ($key === 'post_date' || $key === 'post_date_gmt') {
             $date = $value === '' ? false : date_create($value);

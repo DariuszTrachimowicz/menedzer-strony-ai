@@ -145,7 +145,8 @@ final class FileResource
         }
         if ($this->mode === 'move') {
             $destination = $this->paths->resolve((string) ($change['destination'] ?? ''), false);
-            if ($destination instanceof \WP_Error || file_exists($destination)) {
+            // Zerwane dowiązanie symboliczne nie „istnieje”, a rename by je zastąpił.
+            if ($destination instanceof \WP_Error || file_exists($destination) || is_link($destination)) {
                 throw new OperationFailure('asm_file_move_target_invalid', 'Docelowa ścieżka jest nieprawidłowa lub zajęta.');
             }
             if (! is_dir(dirname($destination)) && ! mkdir(dirname($destination), 0755, true)) {

@@ -66,6 +66,10 @@ file_put_contents($root . '/stary-uklad/files/kopia.txt', 'stara');
 assert(array_keys($a->directories()) === array('op-1', 'stary-uklad'), json_encode(array_keys($a->directories())));
 assert(array_keys($b->directories()) === array('op-b', 'stary-uklad'));
 assert($a->owned('op-1') && ! $a->owned('op-b') && ! $a->owned('stary-uklad'));
+// Domyślny magazyn: kopie bez znacznika sprzątamy, cudze nie i to one trafiają do diagnostyki.
+assert($a->managed('op-1') && $a->managed('stary-uklad') && ! $a->managed('op-b'));
+assert($a->unmanaged() === array('directories' => 1, 'bytes' => 1 + strlen('instalacja-b')), json_encode($a->unmanaged()));
+assert(strpos(PrivateStorage::unmanagedNotice($a->unmanaged()), 'nie sprząta: 1 (1 MB)') !== false);
 
 // Sprzątanie instalacji A: jej osierocony katalog i stary katalog bez znacznika znikają po dobie, cudzy zostaje.
 $db = new class {

@@ -67,6 +67,12 @@ function wp_delete_post($id, bool $force = false) {
     unset($GLOBALS['posts'][(int) $id]);
     return $p;
 }
+function wp_unique_post_slug($slug, $id, $status, $type, $parent) {
+    foreach ($GLOBALS['posts'] as $other) {
+        if ((int) $other->ID !== (int) $id && ($other->post_name ?? '') === $slug && ($other->post_status ?? '') === 'publish') { return $slug . '-2'; }
+    }
+    return $slug;
+}
 function sanitize_title($s) { return strtolower(trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', strtr((string) $s, array('ó' => 'o', 'ł' => 'l'))), '-')); }
 function sanitize_post_field($field, $value, $id, $context) { return $field === 'post_title' ? trim($value) : $value; }
 function wp_encode_emoji($s) { return str_replace('😀', '&#x1f600;', $s); }
@@ -210,7 +216,12 @@ $p = get_post(20);
 assert($p->post_title === 'Nowy tytuł' && $p->post_name === 'moj-wpis' && $p->post_date === '2026-12-20 10:00:00');
 assert($u->verify($t, $ch) === true, 'poprawny zapis po normalizacji to verified');
 $p->post_name = 'moj-wpis-2';
+assert($u->verify($t, $ch) === false, 'sufiks liczbowy bez zajętego sluga to failed');
+post(21, array('post_name' => 'moj-wpis'));
 assert($u->verify($t, $ch) === true, 'zajęty slug z sufiksem liczbowym');
+$p->post_name = 'moj-wpis-7';
+assert($u->verify($t, $ch) === false, 'inny sufiks niż nadałby WordPress to failed');
+unset($GLOBALS['posts'][21]);
 $p->post_name = 'inny-wpis';
 assert($u->verify($t, $ch) === false, 'inny slug to nadal failed');
 $p->post_name = 'moj-wpis';

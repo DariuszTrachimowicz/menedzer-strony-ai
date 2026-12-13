@@ -21,11 +21,13 @@ final class AdminPage
     private static ?self $instance = null;
     private AuditStore $audit;
     private bool $storageAvailable;
+    private ?\ASM\Storage\PrivateStorage $storage;
 
-    public function __construct(AuditStore $audit, bool $storageAvailable)
+    public function __construct(AuditStore $audit, bool $storageAvailable, ?\ASM\Storage\PrivateStorage $storage = null)
     {
         $this->audit = $audit;
         $this->storageAvailable = $storageAvailable;
+        $this->storage = $storage;
     }
 
     public function hooks(): void
@@ -303,6 +305,10 @@ final class AdminPage
                 <dl>
                     <dt>Adres REST</dt><dd><code><?php echo esc_html(rest_url(ASM_REST_NAMESPACE)); ?></code></dd>
                     <dt>Prywatny magazyn kopii</dt><dd><?php echo $this->storageAvailable ? 'gotowy' : 'niedostępny, ustaw ASM_PRIVATE_STORAGE poza katalogiem publicznym'; ?></dd>
+                    <?php $unmanaged = $this->storage !== null ? $this->storage->unmanaged() : array('directories' => 0, 'bytes' => 0); ?>
+                    <?php if ($unmanaged['directories'] > 0) : ?>
+                        <dt>Kopie spoza tej instalacji</dt><dd><?php echo esc_html(\ASM\Storage\PrivateStorage::unmanagedNotice($unmanaged)); ?></dd>
+                    <?php endif; ?>
                     <dt>Starsze API v1</dt><dd>wyłączone<?php echo get_option('asm_key_hash', false) ? ', zachowano stary hash klucza' : ', brak starego klucza'; ?></dd>
                     <dt>PHP i WordPress</dt><dd><?php echo esc_html(PHP_VERSION . ', ' . get_bloginfo('version')); ?></dd>
                 </dl>

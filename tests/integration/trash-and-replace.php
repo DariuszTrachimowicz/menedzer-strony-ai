@@ -138,6 +138,11 @@ foreach ($change as $field => $value) {
 $published = wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Zajęty slug', 'post_name' => 'zajety-slug'));
 $second = wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Drugi wpis'));
 $check($run($update, array('type' => 'posts', 'id' => $second), array('post_name' => 'zajety-slug')) === true && get_post($second)->post_name === 'zajety-slug-2', 'P-06: zajęty slug z sufiksem to verified');
+$suffixed = clone get_post($second);
+$suffixed->post_name = 'wolny-slug-testowy-2';
+$check(! ContentResource::fieldMatches($suffixed, 'post_name', 'wolny-slug-testowy'), '2.10.1: sufiks liczbowy przy wolnym slugu to failed');
+$suffixed->post_name = 'zajety-slug-9';
+$check(! ContentResource::fieldMatches($suffixed, 'post_name', 'zajety-slug'), '2.10.1: inny sufiks niż nadany przez WordPress to failed');
 
 $commentUpdate = new CommentResource('update');
 $commentId = wp_insert_comment(array('comment_post_ID' => $postId, 'comment_content' => 'Stara treść', 'comment_approved' => 1));

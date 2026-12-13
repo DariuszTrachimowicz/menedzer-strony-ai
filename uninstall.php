@@ -59,7 +59,7 @@ try {
         $asmStorage = new ASM\Storage\PrivateStorage($asmStorageRoot, $asmDocumentRoot, ASM\Storage\PrivateStorage::identity($asmInstallId));
         foreach (array_keys($asmStorage->directories()) as $asmName) {
             $asmName = (string) $asmName;
-            if ($asmStorage->owned($asmName) || ! defined('ASM_PRIVATE_STORAGE')) {
+            if ($asmStorage->managed($asmName)) {
                 $asmStorage->remove($asmName);
             }
         }

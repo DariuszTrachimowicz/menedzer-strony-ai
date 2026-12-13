@@ -166,6 +166,13 @@ $put('a.txt', 'nowy plik pod starym adresem');
 fails(fn() => $move->rollback($t('a.txt'), $snapshot), 'asm_file_move_rollback_refused');
 assert($read('a.txt') === 'nowy plik pod starym adresem' && $read('c.txt') === 'źródło');
 fails(fn() => $move->apply($t('a.txt'), array()), 'asm_missing_field');
+// Zerwane dowiązanie w miejscu docelowym nie „istnieje”, a rename by je zastąpił.
+if (@symlink($site . '/nie-ma-takiego-pliku', $site . '/wiszace.txt')) {
+    $before = $read('a.txt');
+    fails(fn() => $move->apply($t('a.txt'), array('destination' => 'wiszace.txt')), 'asm_file_move_target_invalid');
+    assert(is_link($site . '/wiszace.txt') && $read('a.txt') === $before, 'dowiązanie i plik źródłowy zostają');
+    unlink($site . '/wiszace.txt');
+}
 
 // 6. Kontrola składni PHP przed zapisem, także przy zmianie rozszerzenia przez file.move.
 $put('dobry.php', "<?php\necho 1;\n");
