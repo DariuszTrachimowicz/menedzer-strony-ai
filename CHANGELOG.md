@@ -2,7 +2,7 @@
 
 ## 2.10.0, 13 grudnia 2026
 
-* Kopie w `ASM_PRIVATE_STORAGE` są przypisane do instalacji i adresu strony. Klon strony (staging) ze wspólnym katalogiem kopii nie usuwa kopii produkcji przy sprzątaniu ani przy odinstalowaniu. Kopie bez znacznika w takim katalogu zostają po odinstalowaniu i usuwa się je ręcznie.
+* Kopie w `ASM_PRIVATE_STORAGE` są przypisane do instalacji i adresu strony. Klon strony (staging) ze wspólnym katalogiem kopii nie usuwa kopii produkcji przy sprzątaniu ani przy odinstalowaniu. Kopie bez znacznika w takim katalogu zostają po odinstalowaniu i usuwa się je ręcznie. Ograniczenia: klon z tym samym adresem strony co oryginał nie jest odróżniany; kopie sprzed 2.10.0 (bez znacznika) klon nadal może usunąć przy sprzątaniu po 30 dniach, jak w 2.9.6; po zmianie adresu strony wcześniejsze kopie w `ASM_PRIVATE_STORAGE` nie są sprzątane automatycznie.
 * Akcje `content.*` nie zmieniają ani nie usuwają rewizji i nie tworzą załączników (od tego są akcje `media.*`).
 
 Poprawki po audycie z 13 grudnia 2026 (pięciu audytorów, Codex, dwóch sędziów). Identyfikatory w nawiasach odsyłają do raportów audytu.
