@@ -137,5 +137,47 @@ wp_clear_scheduled_hook($hook);
 $core = new ASM\Resources\CoreResource();
 $check($core->verify(array(), array('version' => get_bloginfo('version'))) === true && $core->verify(array(), array('version' => '999.0')) === false, 'core.update verify: wersja z wp-includes/version.php');
 
+// 6. 2.10.2: po zmianie wpisu i cofnięciu tej zmiany da się cofnąć także jego utworzenie (rewizje nie są konfliktem),
+// a prawdziwa późniejsza zmiana nadal blokuje cofnięcie.
+foreach (array('create', 'update') as $mode) {
+    $registry->register('content.' . $mode, new ASM\Resources\ContentResource($mode));
+}
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Łańcuch cofnięć', 'post_content' => 'wersja pierwsza'));
+$chainId = (int) ($created->target()['id'] ?? 0);
+$chainTarget = array('type' => 'posts', 'id' => $chainId);
+$updated = $run('content.update', $chainTarget, array('post_content' => 'wersja druga', 'post_title' => 'Łańcuch po zmianie'));
+$check($created->status() === 'verified' && $updated->status() === 'verified' && get_post($chainId)->post_content === 'wersja druga', 'łańcuch: utworzenie i zmiana verified');
+$engine->rollback($updated->id());
+clean_post_cache($chainId);
+$check(get_post($chainId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($chainId)) > 0, 'łańcuch: cofnięcie zmiany przywraca treść, rewizje zostają');
+wp_update_post(array('ID' => $chainId, 'post_content' => 'zmiana redaktora'));
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($chainId) !== null, 'łańcuch: późniejsza zmiana treści nadal blokuje cofnięcie utworzenia');
+$wpdb->update($wpdb->posts, array('post_content' => 'wersja pierwsza', 'post_modified' => get_post($chainId)->post_date, 'post_modified_gmt' => '0000-00-00 00:00:00'), array('ID' => $chainId));
+clean_post_cache($chainId);
+$autosave = (int) wp_insert_post(array('post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => $chainId, 'post_name' => $chainId . '-autosave-v1', 'post_content' => 'niezapisana praca'));
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($chainId) !== null, 'łańcuch: autozapis redaktora blokuje cofnięcie utworzenia');
+wp_delete_post($autosave, true);
+$rolled = null;
+try {
+    $rolled = $engine->rollback($created->id());
+} catch (ASM\Operations\OperationFailure $error) {
+    echo 'cofnięcie utworzenia: ' . $error->operationCode() . "\n";
+}
+clean_post_cache($chainId);
+$check($rolled !== null && $rolled->status() === 'rolled_back' && get_post($chainId) === null, 'łańcuch: cofnięcie utworzenia po cofniętej zmianie usuwa wpis');
+
+// 7. 2.10.2: slug z sufiksem po zwolnieniu zajętego adresu to stan nieustalony, nie failed.
+$holder = (int) wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Oferta', 'post_name' => 'oferta-asm-test'));
+$other = (int) wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Druga oferta'));
+$slugChange = array('post_name' => 'oferta-asm-test');
+$slugged = $run('content.update', array('type' => 'posts', 'id' => $other), $slugChange);
+$contentUpdate = new ASM\Resources\ContentResource('update');
+$check($slugged->status() === 'verified' && get_post($other)->post_name === 'oferta-asm-test-2', 'slug: zajęty adres dostaje sufiks i verified');
+wp_delete_post($holder, true);
+clean_post_cache($other);
+$check($contentUpdate->verify(array('type' => 'posts', 'id' => $other), $slugChange) === null, 'slug: po zwolnieniu adresu ponowna weryfikacja zwraca stan nieustalony');
+$check($contentUpdate->verify(array('type' => 'posts', 'id' => $other), array('post_name' => 'zupelnie-inny-adres')) === false, 'slug: inny adres to nadal failed');
+wp_delete_post($other, true);
+
 echo $failures === 0 ? "WSZYSTKO OK\n" : "BLEDY: {$failures}\n";
 exit($failures === 0 ? 0 : 1);

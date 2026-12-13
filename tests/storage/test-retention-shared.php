@@ -73,6 +73,17 @@ try {
     assert($error->operationCode() === 'asm_storage_full' && strpos($error->getMessage(), 'nie sprząta: 3 (') !== false, $error->getMessage());
 }
 
+// Nieczytelny katalog cudzej kopii nie przerywa diagnostyki (ekran systemu, błąd asm_storage_full). Root czyta wszystko,
+// więc pomiar idzie z konta bez uprawnień.
+if (function_exists('posix_seteuid') && posix_geteuid() === 0) {
+    foreach (array($base, $public, $root, $root . '/op-prod') as $dir) { chmod($dir, 0755); }
+    chmod($root . '/op-prod/.asm-owner', 0644);
+    chmod($root . '/op-prod/files', 0700);
+    posix_seteuid(65534);
+    $measured = $moved->unmanaged();
+    posix_seteuid(0);
+    assert($measured['directories'] === 3, 'nieczytelny katalog jest policzony, rozmiar może być zaniżony: ' . json_encode($measured));
+}
 foreach (array('op-prod', 'op-stara', 'op-stara-after') as $name) { $prod->remove($name); }
 $prod->removeIfEmpty();
 rmdir($root); rmdir($public); rmdir($base);

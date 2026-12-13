@@ -290,7 +290,9 @@ final class OperationEngine
             global $wpdb;
             $id=(int)($target['id']??0);
             $snapshot['related_comments']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id),ARRAY_A);
-            $snapshot['children']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d ORDER BY ID",$id),ARRAY_A);
+            // Zwykłe rewizje nie należą do stanu: zmiana i jej cofnięcie zostawiają rewizje, a wpis jest ten sam.
+            // Autozapis zostaje w pomiarze, bo trzyma niezapisaną pracę redaktora.
+            $snapshot['children']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d AND NOT (post_type='revision' AND post_name NOT LIKE %s) ORDER BY ID",$id,'%-autosave-v%'),ARRAY_A);
             if ($wpdb->last_error) { throw new OperationFailure('asm_storage_failed','Nie można odczytać stanu powiązań wpisu.'); }
         }
         return self::guardedHash($snapshot, $target);

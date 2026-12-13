@@ -307,12 +307,7 @@ final class ContentResource
             if (! $post) {
                 return false;
             }
-            foreach ($this->allowedPostFields($change) as $key => $value) {
-                if (! self::fieldMatches($post, $key, $value)) {
-                    return false;
-                }
-            }
-            return $this->changeMetaMatches((int) $post->ID, $change) && $this->changeTermsMatch($post, $change);
+            return $this->changeVerdict($post, $change);
         }
         if (! $post) {
             return false;
@@ -342,12 +337,38 @@ final class ContentResource
             return substr_count($value, $new) >= $expected;
         }
 
+        return $this->changeVerdict($post, $change);
+    }
+
+    /**
+     * Pola, metadane i terminy po zapisie. Slug z innym sufiksem liczbowym niż nadałby teraz WordPress daje null:
+     * przy ponownej weryfikacji przerwanej operacji zajętość sluga mogła się zmienić i poprawny zapis wyglądałby na błąd.
+     */
+    private function changeVerdict(object $post, array $change): ?bool
+    {
+        $ambiguous = false;
         foreach ($this->allowedPostFields($change) as $key => $value) {
-            if (! self::fieldMatches($post, $key, $value)) {
+            if (self::fieldMatches($post, $key, $value)) {
+                continue;
+            }
+            if ($key !== 'post_name' || ! self::slugWithSuffix($post, (string) $value)) {
                 return false;
             }
+            $ambiguous = true;
         }
-        return $this->changeMetaMatches($postId, $change) && $this->changeTermsMatch($post, $change);
+        if (! $this->changeMetaMatches((int) $post->ID, $change) || ! $this->changeTermsMatch($post, $change)) {
+            return false;
+        }
+        return $ambiguous ? null : true;
+    }
+
+    private static function slugWithSuffix(object $post, string $value): bool
+    {
+        $slug = sanitize_title($value);
+        if ($slug === '') {
+            $slug = (string) sanitize_title((string) $post->post_title, (string) $post->ID);
+        }
+        return $slug !== '' && preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', (string) $post->post_name) === 1;
     }
 
     public function rollback(array $target, array $snapshot): void

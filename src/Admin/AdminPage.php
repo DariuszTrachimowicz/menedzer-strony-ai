@@ -305,7 +305,14 @@ final class AdminPage
                 <dl>
                     <dt>Adres REST</dt><dd><code><?php echo esc_html(rest_url(ASM_REST_NAMESPACE)); ?></code></dd>
                     <dt>Prywatny magazyn kopii</dt><dd><?php echo $this->storageAvailable ? 'gotowy' : 'niedostępny, ustaw ASM_PRIVATE_STORAGE poza katalogiem publicznym'; ?></dd>
-                    <?php $unmanaged = $this->storage !== null ? $this->storage->unmanaged() : array('directories' => 0, 'bytes' => 0); ?>
+                    <?php
+                    // Skan magazynu najwyżej raz na 10 minut: po ręcznym sprzątaniu wiersz znika z tym opóźnieniem.
+                    $unmanaged = get_transient('asm_mcp_unmanaged');
+                    if (! is_array($unmanaged) || ! isset($unmanaged['directories'], $unmanaged['bytes'])) {
+                        $unmanaged = $this->storage !== null ? $this->storage->unmanaged() : array('directories' => 0, 'bytes' => 0);
+                        set_transient('asm_mcp_unmanaged', $unmanaged, 600);
+                    }
+                    ?>
                     <?php if ($unmanaged['directories'] > 0) : ?>
                         <dt>Kopie spoza tej instalacji</dt><dd><?php echo esc_html(\ASM\Storage\PrivateStorage::unmanagedNotice($unmanaged)); ?></dd>
                     <?php endif; ?>

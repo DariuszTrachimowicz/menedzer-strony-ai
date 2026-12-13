@@ -1,4 +1,4 @@
-# Menedżer Strony AI 2.10.1
+# Menedżer Strony AI 2.10.2
 
 Wtyczka udostępnia kontrolowane API do odczytu i zarządzania instalacją WordPressa. Każda zmiana przechodzi przez etapy preview, execute i verify. Rollback jest dostępny dla części akcji: tworzenia i edycji treści, opcji oraz zapisu plików.
 
