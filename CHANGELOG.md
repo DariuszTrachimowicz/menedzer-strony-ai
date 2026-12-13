@@ -4,10 +4,10 @@
 
 Poprawki po teście na żywej stronie i po uwagach sędziego do 2.10.1.
 
-- OperationEngine: pomiar stanu wpisu przed cofnięciem pomija zwykłe rewizje. Po `content.update` i cofnięciu tej zmiany wpis miał tę samą treść, ale nowe rewizje, więc cofnięcie wcześniejszego `content.create` kończyło się `asm_conflict`. Autozapis redaktora, komentarze, załączniki i wpisy podrzędne nadal są w pomiarze i blokują cofnięcie. Skutek przy aktualizacji: operacji na wpisach z rewizjami wykonanych w starszej wersji nie da się cofnąć (odmowa `asm_conflict`, bez zmiany danych).
-- ContentResource (B-02): gdy zapisany slug ma sufiks liczbowy inny, niż nadałby teraz WordPress, weryfikacja zwraca stan nieustalony (`unknown`), a nie `failed`. Dotyczy ponownej weryfikacji przerwanej operacji po zwolnieniu zajętego adresu. Inny adres niż żądany to nadal `failed`.
-- AdminPage (B-03): wynik skanowania kopii spoza instalacji jest pamiętany przez 10 minut. Po ręcznym sprzątaniu wiersz znika z takim opóźnieniem.
-- Testy: nieczytelny katalog kopii w `tests/storage/test-retention-shared.php` (B-01), łańcuch cofnięć i slug po zwolnieniu adresu w `tests/integration/components-and-engine.php`.
+- OperationEngine: rewizje zapisane podczas wykonania albo cofnięcia operacji dostają znacznik `_asm_revision` i nie liczą się do pomiaru stanu wpisu przed cofnięciem. Po `content.update` i cofnięciu tej zmiany wpis miał tę samą treść, ale nowe rewizje, więc cofnięcie wcześniejszego `content.create` kończyło się `asm_conflict`. Rewizje i autozapisy redaktorów (bez znacznika), komentarze, załączniki i wpisy podrzędne nadal są w pomiarze i blokują cofnięcie. Rewizje powstałe w starszej wersji nie mają znacznika, więc operacje sprzed aktualizacji zachowują się jak dotąd.
+- ContentResource (B-02): gdy zapisany slug ma sufiks liczbowy inny, niż nadałby teraz WordPress, weryfikacja zwraca stan nieustalony (`unknown`), a nie `failed`. Dotyczy ponownej weryfikacji przerwanej operacji po zwolnieniu zajętego adresu, także przy slugu skróconym do 200 znaków. Inny adres niż żądany to nadal `failed`.
+- AdminPage (B-03): wynik skanowania kopii spoza instalacji jest pamiętany przez 10 minut, osobno dla każdego katalogu magazynu i tożsamości instalacji. Po ręcznym sprzątaniu wiersz znika z takim opóźnieniem.
+- Testy: nieczytelny katalog kopii w `tests/storage/test-retention-shared.php` (B-01), łańcuch cofnięć, rewizje redaktora, długi slug i slug po zwolnieniu adresu w `tests/integration/components-and-engine.php`.
 
 ## 2.10.1, 13 grudnia 2026
 

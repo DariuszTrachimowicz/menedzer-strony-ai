@@ -79,7 +79,7 @@ if (function_exists('posix_seteuid') && posix_geteuid() === 0) {
     foreach (array($base, $public, $root, $root . '/op-prod') as $dir) { chmod($dir, 0755); }
     chmod($root . '/op-prod/.asm-owner', 0644);
     chmod($root . '/op-prod/files', 0700);
-    posix_seteuid(65534);
+    assert(posix_seteuid(65534), 'zmiana konta na nieuprzywilejowane');
     $measured = $moved->unmanaged();
     posix_seteuid(0);
     assert($measured['directories'] === 3, 'nieczytelny katalog jest policzony, rozmiar może być zaniżony: ' . json_encode($measured));

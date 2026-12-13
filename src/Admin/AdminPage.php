@@ -307,10 +307,15 @@ final class AdminPage
                     <dt>Prywatny magazyn kopii</dt><dd><?php echo $this->storageAvailable ? 'gotowy' : 'niedostępny, ustaw ASM_PRIVATE_STORAGE poza katalogiem publicznym'; ?></dd>
                     <?php
                     // Skan magazynu najwyżej raz na 10 minut: po ręcznym sprzątaniu wiersz znika z tym opóźnieniem.
-                    $unmanaged = get_transient('asm_mcp_unmanaged');
-                    if (! is_array($unmanaged) || ! isset($unmanaged['directories'], $unmanaged['bytes'])) {
-                        $unmanaged = $this->storage !== null ? $this->storage->unmanaged() : array('directories' => 0, 'bytes' => 0);
-                        set_transient('asm_mcp_unmanaged', $unmanaged, 600);
+                    // Klucz zależy od katalogu magazynu i tożsamości, więc po zmianie domeny albo ASM_PRIVATE_STORAGE wynik jest liczony od nowa.
+                    $unmanaged = array('directories' => 0, 'bytes' => 0);
+                    if ($this->storage !== null) {
+                        $unmanagedKey = 'asm_mcp_unmanaged_' . $this->storage->fingerprint();
+                        $unmanaged = get_transient($unmanagedKey);
+                        if (! is_array($unmanaged) || ! isset($unmanaged['directories'], $unmanaged['bytes'])) {
+                            $unmanaged = $this->storage->unmanaged();
+                            set_transient($unmanagedKey, $unmanaged, 600);
+                        }
                     }
                     ?>
                     <?php if ($unmanaged['directories'] > 0) : ?>

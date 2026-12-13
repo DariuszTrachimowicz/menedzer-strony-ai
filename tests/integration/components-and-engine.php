@@ -150,10 +150,8 @@ $check($created->status() === 'verified' && $updated->status() === 'verified' &&
 $engine->rollback($updated->id());
 clean_post_cache($chainId);
 $check(get_post($chainId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($chainId)) > 0, 'łańcuch: cofnięcie zmiany przywraca treść, rewizje zostają');
-wp_update_post(array('ID' => $chainId, 'post_content' => 'zmiana redaktora'));
-$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($chainId) !== null, 'łańcuch: późniejsza zmiana treści nadal blokuje cofnięcie utworzenia');
-$wpdb->update($wpdb->posts, array('post_content' => 'wersja pierwsza', 'post_modified' => get_post($chainId)->post_date, 'post_modified_gmt' => '0000-00-00 00:00:00'), array('ID' => $chainId));
-clean_post_cache($chainId);
+$marked = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id WHERE p.post_parent = %d AND p.post_type = 'revision' AND m.meta_key = '_asm_revision'", $chainId));
+$check($marked === count(wp_get_post_revisions($chainId)) && get_post_meta($chainId, '_asm_revision', true) === '', 'łańcuch: rewizje operacji mają znacznik, wpis nadrzędny go nie dostaje');
 $autosave = (int) wp_insert_post(array('post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => $chainId, 'post_name' => $chainId . '-autosave-v1', 'post_content' => 'niezapisana praca'));
 $check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($chainId) !== null, 'łańcuch: autozapis redaktora blokuje cofnięcie utworzenia');
 wp_delete_post($autosave, true);
@@ -165,6 +163,31 @@ try {
 }
 clean_post_cache($chainId);
 $check($rolled !== null && $rolled->status() === 'rolled_back' && get_post($chainId) === null, 'łańcuch: cofnięcie utworzenia po cofniętej zmianie usuwa wpis');
+
+// Drugi administrator zmienia wpis w edytorze i wraca do tej samej treści: jego rewizje nie mają znacznika,
+// więc cofnięcie utworzenia (trwałe usunięcie wpisu razem z rewizjami) jest odmawiane.
+$created = $run('content.create', array('type' => 'posts'), array('post_type' => 'post', 'post_status' => 'draft', 'post_title' => 'Wpis z pracą redaktora', 'post_content' => 'wersja pierwsza'));
+$editedId = (int) ($created->target()['id'] ?? 0);
+$original = get_post($editedId);
+wp_update_post(array('ID' => $editedId, 'post_content' => 'zmiana redaktora'));
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($editedId) !== null, 'redaktor: zmieniona treść blokuje cofnięcie utworzenia');
+wp_update_post(array('ID' => $editedId, 'post_content' => 'wersja pierwsza'));
+$wpdb->update($wpdb->posts, array('post_modified' => $original->post_modified, 'post_modified_gmt' => $original->post_modified_gmt), array('ID' => $editedId));
+clean_post_cache($editedId);
+$check(get_post($editedId)->post_content === 'wersja pierwsza' && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: treść jak po utworzeniu, w historii są jego rewizje');
+$check($fails(static fn() => $engine->rollback($created->id()), 'asm_conflict') && get_post($editedId) !== null && count(wp_get_post_revisions($editedId)) > 0, 'redaktor: rewizje bez znacznika blokują cofnięcie utworzenia');
+wp_delete_post($editedId, true);
+
+// Długi slug: WordPress skraca podstawę, żeby sufiks zmieścił się w 200 znakach.
+$long = str_repeat('a', 200);
+$longHolder = (int) wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Długi', 'post_name' => $long));
+$longOther = (int) wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Długi drugi'));
+$longRun = $run('content.update', array('type' => 'posts', 'id' => $longOther), array('post_name' => $long));
+$check($longRun->status() === 'verified' && get_post($longOther)->post_name === str_repeat('a', 198) . '-2', 'długi slug: skrócony z sufiksem to verified');
+wp_delete_post($longHolder, true);
+clean_post_cache($longOther);
+$check((new ASM\Resources\ContentResource('update'))->verify(array('type' => 'posts', 'id' => $longOther), array('post_name' => $long)) === null, 'długi slug: po zwolnieniu adresu stan nieustalony');
+wp_delete_post($longOther, true);
 
 // 7. 2.10.2: slug z sufiksem po zwolnieniu zajętego adresu to stan nieustalony, nie failed.
 $holder = (int) wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Oferta', 'post_name' => 'oferta-asm-test'));

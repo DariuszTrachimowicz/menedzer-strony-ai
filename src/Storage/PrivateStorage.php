@@ -83,6 +83,12 @@ final class PrivateStorage
         return $owner !== '' && $this->ownerOf($name) === $owner;
     }
 
+    /** Skrót położenia magazynu i tożsamości instalacji: klucz dla wyników pamiętanych między żądaniami. */
+    public function fingerprint(): string
+    {
+        return substr(hash('sha256', $this->root . '|' . $this->owner()), 0, 12);
+    }
+
     /** Czy sprzątanie i odinstalowanie mogą usunąć ten katalog: własny znacznik, a w domyślnym magazynie także brak znacznika. */
     public function managed(string $name): bool
     {

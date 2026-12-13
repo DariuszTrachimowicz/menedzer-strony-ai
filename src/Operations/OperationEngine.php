@@ -10,6 +10,7 @@ final class OperationEngine
 {
     // Najdłuższa blokada zasobu (lockTtl) trwa 900 s: starsze „executing” oznacza proces, który zginął w trakcie.
     public const STALE_EXECUTING_SECONDS = 900;
+    private const REVISION_MARK = '_asm_revision';
 
     private OperationRegistry $registry;
 
@@ -143,6 +144,7 @@ final class OperationEngine
             // Zerwane połączenie klienta nie może przerwać zapisu w połowie.
             ignore_user_abort(true);
             $applied = false;
+            $revisionMarker = $this->revisionMarker($operation);
 
             try {
                 if (method_exists($handler, 'applyWithSnapshot')) {
@@ -172,6 +174,7 @@ final class OperationEngine
             } catch (\Throwable $error) {
                 $operation->setStatus('failed', 'asm_execution_failed');
             }
+            if ($revisionMarker !== null) { remove_action('_wp_put_post_revision', $revisionMarker); }
             // Stan „po” mierzymy po zakończonym zapisie (także gdy weryfikacja zawiodła) i po błędzie, gdy zasób sam zgłasza,
             // że zdążył coś zapisać (wrote). Po odmowie przed zapisem zmierzony stan może należeć do kogoś innego
             // i cofnięcie skasowałoby albo nadpisało cudze dane.
@@ -290,12 +293,30 @@ final class OperationEngine
             global $wpdb;
             $id=(int)($target['id']??0);
             $snapshot['related_comments']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->comments WHERE comment_post_ID=%d ORDER BY comment_ID",$id),ARRAY_A);
-            // Zwykłe rewizje nie należą do stanu: zmiana i jej cofnięcie zostawiają rewizje, a wpis jest ten sam.
-            // Autozapis zostaje w pomiarze, bo trzyma niezapisaną pracę redaktora.
-            $snapshot['children']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d AND NOT (post_type='revision' AND post_name NOT LIKE %s) ORDER BY ID",$id,'%-autosave-v%'),ARRAY_A);
+            // Rewizje zapisane przez operacje wtyczki (znacznik z revisionMarker) nie należą do stanu: zmiana i jej cofnięcie
+            // zostawiają rewizje, a wpis jest ten sam. Rewizje i autozapisy redaktorów zostają w pomiarze.
+            $snapshot['children']=$wpdb->get_results($wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_parent=%d AND NOT (post_type='revision' AND EXISTS (SELECT 1 FROM $wpdb->postmeta WHERE post_id=$wpdb->posts.ID AND meta_key=%s)) ORDER BY ID",$id,self::REVISION_MARK),ARRAY_A);
             if ($wpdb->last_error) { throw new OperationFailure('asm_storage_failed','Nie można odczytać stanu powiązań wpisu.'); }
         }
         return self::guardedHash($snapshot, $target);
+    }
+
+    /**
+     * Znacznik na rewizjach powstałych podczas zapisu albo cofnięcia operacji. Bez dowodu pochodzenia rewizja
+     * jest pracą redaktora i blokuje cofnięcie (usunięcie wpisu kasuje też jego rewizje).
+     */
+    private function revisionMarker(Operation $operation): ?callable
+    {
+        if (! function_exists('add_action') || ! function_exists('add_metadata')) {
+            return null;
+        }
+        $operationId = $operation->id();
+        // add_metadata, nie add_post_meta: to drugie kieruje metadane rewizji do wpisu nadrzędnego.
+        $marker = static function ($revisionId) use ($operationId): void {
+            add_metadata('post', (int) $revisionId, self::REVISION_MARK, $operationId, true);
+        };
+        add_action('_wp_put_post_revision', $marker);
+        return $marker;
     }
 
     private function restore(Operation $operation): Operation
@@ -322,6 +343,7 @@ final class OperationEngine
             add_filter('wp_insert_post_data', $dateGuard, PHP_INT_MAX, 3);
         }
 
+        $revisionMarker = $this->revisionMarker($operation);
         try {
             $handler->rollback($operation->target(), $operation->snapshot());
             $restored = method_exists($handler, 'verifyRollback')
@@ -339,6 +361,7 @@ final class OperationEngine
             $operation->setStatus('rollback_failed', 'asm_rollback_failed');
         } finally {
             if ($dateGuard !== null) { remove_filter('wp_insert_post_data', $dateGuard, PHP_INT_MAX); }
+            if ($revisionMarker !== null) { remove_action('_wp_put_post_revision', $revisionMarker); }
         }
 
         $this->store->save($operation);

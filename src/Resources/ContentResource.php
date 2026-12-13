@@ -368,7 +368,11 @@ final class ContentResource
         if ($slug === '') {
             $slug = (string) sanitize_title((string) $post->post_title, (string) $post->ID);
         }
-        return $slug !== '' && preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', (string) $post->post_name) === 1;
+        if ($slug === '' || preg_match('/^(.+)-(\d+)$/D', (string) $post->post_name, $parts) !== 1) {
+            return false;
+        }
+        // Długi slug WordPress skraca tak, żeby z sufiksem mieścił się w 200 znakach.
+        return $parts[1] === $slug || (function_exists('_truncate_post_slug') && $parts[1] === _truncate_post_slug($slug, 200 - strlen($parts[2]) - 1));
     }
 
     public function rollback(array $target, array $snapshot): void

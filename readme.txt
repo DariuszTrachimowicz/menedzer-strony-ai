@@ -106,7 +106,7 @@ Wyniki narzędzi trafiają do aplikacji klienta i mogą być przetwarzane przez 
 
 = 2.10.2, 13 grudnia 2026 =
 
-* Utworzenie wpisu da się cofnąć także po jego zmianie i cofnięciu tej zmiany. Wcześniej pozostałe rewizje blokowały cofnięcie.
+* Utworzenie wpisu da się cofnąć także po jego zmianie i cofnięciu tej zmiany. Wcześniej blokowały to rewizje zapisane przez samą wtyczkę. Rewizje redaktorów nadal chronią wpis przed usunięciem.
 * Adres wpisu (slug) z sufiksem liczbowym, którego nie da się już potwierdzić, daje stan nieustalony zamiast błędu.
 * Ekran „Stan systemu” skanuje magazyn kopii najwyżej raz na 10 minut.
 
@@ -283,7 +283,7 @@ Pełne zarządzanie przez MCP w istniejącym kontrakcie asm/v2, dynamiczne upraw
 == Upgrade Notice ==
 
 = 2.10.2 =
-Drobne poprawki cofania zmian. Zmian wpisów mających rewizje, wykonanych przed aktualizacją, nie da się cofnąć z poziomu połączenia AI.
+Drobne poprawki cofania zmian i weryfikacji adresu wpisu.
 
 = 2.10.1 =
 Poprawki bezpieczeństwa kopii przy klonach strony i po zmianie domeny. W katalogu `ASM_PRIVATE_STORAGE` kopie bez znacznika (sprzed 2.10.0) nie są już usuwane automatycznie.
