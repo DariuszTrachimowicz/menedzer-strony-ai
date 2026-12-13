@@ -12,6 +12,8 @@ namespace ASM;
 final class Updater
 {
     private const CACHE = 'asm_update_release';
+    // Najwyższa wersja WordPressa, na której wydanie było uruchamiane. Starsza wartość pokazuje ostrzeżenie.
+    private const TESTED = '7.2';
 
     public static function repo(): string
     {
@@ -74,6 +76,12 @@ final class Updater
             'url' => $release['url'],
             'package' => $release['package'],
             'requires_php' => '8.2',
+            // Bez tych pól ekran Aktualizacje pokazuje szarą wtyczkę i zgodność „Nie sprawdzono”.
+            'tested' => self::TESTED,
+            'icons' => array(
+                '1x' => plugins_url('assets/icon-128x128.png', ASM_PLUGIN_FILE),
+                '2x' => plugins_url('assets/icon-256x256.png', ASM_PLUGIN_FILE),
+            ),
         );
     }
 
@@ -92,8 +100,7 @@ final class Updater
             'author' => '<a href="https://d-x.pl/">Dariusz Trachimowicz</a>',
             'homepage' => 'https://d-x.pl/wtyczki/menedzer-strony-ai/',
             'requires' => '7.1',
-            // Najwyższa wersja WordPressa, na której wydanie było uruchamiane. Starsza wartość pokazuje w oknie ostrzeżenie.
-            'tested' => '7.2',
+            'tested' => self::TESTED,
             'requires_php' => '8.2',
             'download_link' => $release['package'] ?? '',
             'sections' => self::sections(),
