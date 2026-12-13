@@ -1,0 +1,71 @@
+<?php
+// Uruchom w lokalnym, jednorazowym WordPressie z włączonym Menedżerem: wp eval-file judge-round-1.php
+// Sprawdza poprawki po rundzie 1 sędziego (R-01, R-03, R-05, R-06, R-07, R-08) na prawdziwym WordPressie.
+// Tworzy menu i pozycje menu: nie uruchamiać na produkcji. Kod wyjścia 1 przy porażce.
+if (wp_get_environment_type() !== 'local') {
+    fwrite(STDERR, "Tylko lokalny WordPress testowy.\n");
+    exit(1);
+}
+
+$failures = 0;
+$check = static function (bool $ok, string $name) use (&$failures): void {
+    echo ($ok ? 'ok   ' : 'FAIL ') . $name . "\n";
+    $failures += $ok ? 0 : 1;
+};
+$fails = static function (callable $call, string $code): bool {
+    try {
+        $call();
+    } catch (ASM\Operations\OperationFailure $error) {
+        return $error->operationCode() === $code;
+    }
+    return false;
+};
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+$storage = new ASM\Storage\PrivateStorage(sys_get_temp_dir() . '/asm-test-storage-' . bin2hex(random_bytes(4)), ABSPATH);
+
+// R-01: nazwa opcji ze spacją nie dochodzi do update_option ani delete_option.
+$name = get_option('blogname');
+$option = new ASM\Resources\OptionResource('update');
+$check($fails(fn() => $option->snapshotWithChange(array('id' => ' blogname'), array('value' => 'x')), 'asm_invalid_option'), 'R-01: nazwa opcji ze spacją odrzucona w podglądzie');
+$check($fails(fn() => $option->apply(array('id' => ' blogname'), array('value' => 'x')), 'asm_invalid_option') && get_option('blogname') === $name, 'R-01: odrzucona przy zapisie, opcja bez zmian');
+
+// R-05, R-06: własna wtyczka i błędny identyfikator.
+$own = plugin_basename(ASM_PLUGIN_FILE);
+foreach (array('delete', 'deactivate') as $action) {
+    $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', $action, $storage))->snapshot(array('id' => $own)), 'asm_component_protected'), 'R-05: plugin.' . $action . ' własnej wtyczki odrzucone');
+}
+$update = (new ASM\Resources\ComponentResource('plugin', 'update', $storage))->snapshot(array('id' => $own));
+$check(! empty($update['exists']) && ($update['state']['id'] ?? '') === $own, 'R-05: plugin.update własnej wtyczki nadal ma podgląd');
+$check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'akismet/nie-ten-plik.php')), 'asm_resource_not_found') && is_dir(WP_PLUGIN_DIR . '/akismet'), 'R-06: błędny plik główny odrzucony, katalog wtyczki zostaje');
+$check(! empty((new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'hello.php'))['single_file']), 'R-06: wtyczka jednoplikowa ma podgląd');
+
+// R-07: pierwsza pozycja z kolejnością 0 nie przeskakuje na koniec po zmianie samego tytułu.
+$menuId = (int) wp_create_nav_menu('Menu sędziego ' . bin2hex(random_bytes(3)));
+$first = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-title' => 'Pierwsza', 'menu-item-url' => 'https://example.test/1', 'menu-item-status' => 'publish'));
+$second = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-title' => 'Druga', 'menu-item-url' => 'https://example.test/2', 'menu-item-status' => 'publish'));
+global $wpdb;
+$wpdb->update($wpdb->posts, array('menu_order' => 0), array('ID' => $first));
+clean_post_cache($first);
+$menu = new ASM\Resources\MenuResource('update');
+$target = array('type' => 'menus', 'id' => $first);
+$menu->apply($target, array('title' => 'Pierwsza po zmianie'));
+clean_post_cache($first);
+$order = array_map(static fn($item) => (int) $item->ID, wp_get_nav_menu_items($menuId));
+$check((int) get_post($first)->menu_order === 0 && $order === array($first, $second) && get_post($first)->post_title === 'Pierwsza po zmianie', 'R-07: pozycja z kolejnością 0 zostaje pierwsza');
+$check($menu->verify($target, array('title' => 'Pierwsza po zmianie')) === true, 'R-07: weryfikacja true');
+
+// R-08: adres pozycji prowadzącej do strony.
+$pageId = (int) wp_insert_post(array('post_type' => 'page', 'post_title' => 'Strona sędziego', 'post_status' => 'publish'));
+$pageItem = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-type' => 'post_type', 'menu-item-object' => 'page', 'menu-item-object-id' => $pageId, 'menu-item-status' => 'publish'));
+$check($fails(fn() => $menu->snapshotWithChange(array('type' => 'menus', 'id' => $pageItem), array('url' => 'https://example.test/inny')), 'asm_invalid_field'), 'R-08: url pozycji typu strona odrzucony w podglądzie');
+$menu->apply(array('type' => 'menus', 'id' => $pageItem), array('url' => 'https://example.test/inny', 'type' => 'custom', 'title' => 'Odnośnik'));
+$check(get_post_meta($pageItem, '_menu_item_url', true) === 'https://example.test/inny', 'R-08: url razem z type custom zapisany');
+
+// R-03: stary REST przyjmuje puste change (akcje usuwania).
+$validate = ASM\Rest\Schema::operationPreviewArgs()['change']['validate_callback'];
+$check($validate(array()) === true && $validate('x') === false, 'R-03: puste change przechodzi walidację REST');
+
+wp_delete_nav_menu($menuId);
+wp_delete_post($pageId, true);
+echo $failures === 0 ? "WSZYSTKO OK\n" : "BLEDY: $failures\n";
+exit($failures === 0 ? 0 : 1);

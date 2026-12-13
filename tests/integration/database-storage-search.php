@@ -129,7 +129,7 @@ $twoMore = array(
 );
 $page1 = $search->search(array('content'), $phrase, array('limit' => 2));
 $page2 = $search->search(array('content'), $phrase, array('limit' => 2, 'offset' => 2));
-$check(count($page1) === 3 && $page1[0]['resource_type'] === 'search_truncated' && $page1[0]['truncated'] === true, 'więcej wyników niż limit: jawny wiersz obcięcia');
+$check(count($page1) === 3 && $page1[2]['resource_type'] === 'search_truncated' && $page1[2]['truncated'] === true, 'więcej wyników niż limit: jawny wiersz obcięcia');
 $check(count($page2) === 1 && $page2[0]['resource_id'] === (string) $oldId, 'kolejna strona (offset) oddaje resztę bez znacznika obcięcia');
 update_post_meta($oldId, '_asm_test_telefon', $phrase);
 update_option('asm_test_telefon', array('stopka' => $phrase), false);
