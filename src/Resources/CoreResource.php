@@ -42,7 +42,8 @@ final class CoreResource
             throw new OperationFailure('asm_core_update_not_found', 'Nie znaleziono wskazanej aktualizacji WordPressa.');
         }
         $result = (new \Core_Upgrader(new \Automatic_Upgrader_Skin()))->upgrade($update, array('pre_check_md5' => true));
-        if (is_wp_error($result) || $result !== true) {
+        // Sukces to tekst nowej wersji, nie true.
+        if (is_wp_error($result) || ! $result) {
             throw new OperationFailure('asm_core_update_failed', 'Aktualizacja WordPressa nie powiodła się.');
         }
     }
@@ -50,7 +51,15 @@ final class CoreResource
     public function verify(array $target, array $change): ?bool
     {
         return ! empty($change['version'])
-            && version_compare(get_bloginfo('version'), (string) $change['version'], '>=');
+            && version_compare($this->installedVersion(), (string) $change['version'], '>=');
+    }
+
+    // W procesie, który robił aktualizację, $wp_version jest stare: jak rdzeń, czytamy plik wersji.
+    private function installedVersion(): string
+    {
+        $wp_version = '';
+        require ABSPATH . WPINC . '/version.php';
+        return (string) $wp_version;
     }
 
     public function rollback(array $target, array $snapshot): void

@@ -94,11 +94,8 @@ final class ApiController
     public function operation($request)
     {
         try {
-            $operation = $this->engine->get((string) $request->get_param('id'));
-            if ($operation->status() === 'unknown') {
-                $operation = $this->engine->reconcile($operation->id());
-            }
-            return $this->operationResponse($operation);
+            // reconcile() rusza tylko unknown i przerwane executing, pozostałe stany zwraca bez zmian.
+            return $this->operationResponse($this->engine->reconcile((string) $request->get_param('id')));
         } catch (\Throwable $error) {
             return $this->error($error, 'asm_operation_not_found', 404);
         }

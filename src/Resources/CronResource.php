@@ -9,6 +9,7 @@ use ASM\Operations\OperationFailure;
 final class CronResource
 {
     private string $mode;
+    private bool $ran = false;
 
     public function __construct(string $mode = 'schedule')
     {
@@ -58,12 +59,19 @@ final class CronResource
             throw new OperationFailure('asm_invalid_cron_hook', 'Brak nazwy hooka cron.');
         }
         if ($this->mode === 'run') {
+            $this->ran = false;
+            if (! has_action($hook)) {
+                throw new OperationFailure('asm_cron_hook_unhandled', 'Żadna funkcja nie obsługuje tego hooka, nic nie zostało uruchomione.');
+            }
             do_action_ref_array($hook, $args);
+            $this->ran = true;
             return;
         }
         if ($this->mode === 'delete') {
-            $timestamp = (int) ($target['timestamp'] ?? 0);
-            wp_unschedule_event($timestamp, $hook, $args);
+            $result = wp_unschedule_event((int) ($target['timestamp'] ?? 0), $hook, $args, true);
+            if (is_wp_error($result) || $result === false) {
+                throw new OperationFailure('asm_cron_delete_failed', 'Nie udało się usunąć zdarzenia cron.');
+            }
             return;
         }
         $timestamp = (int) ($change['timestamp'] ?? time());
@@ -79,12 +87,16 @@ final class CronResource
     public function verify(array $target, array $change): ?bool
     {
         if ($this->mode === 'run') {
-            return true;
+            // Uzgadnianie w innym procesie nie wie, czy hook dobiegł końca.
+            return $this->ran ? true : null;
         }
         $hook = (string) ($target['hook'] ?? $change['hook'] ?? '');
         $args = (array) ($change['args'] ?? $target['args'] ?? array());
-        $scheduled = wp_next_scheduled($hook, $args);
-        return $this->mode === 'delete' ? $scheduled === false : $scheduled !== false;
+        if ($this->mode === 'delete') {
+            // Sprawdzamy to jedno zdarzenie: inne terminy tego samego hooka mogą zostać.
+            return wp_get_scheduled_event($hook, $args, (int) ($target['timestamp'] ?? 0)) === false;
+        }
+        return wp_next_scheduled($hook, $args) !== false;
     }
 
     public function rollback(array $target, array $snapshot): void
