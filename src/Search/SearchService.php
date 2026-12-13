@@ -65,7 +65,12 @@ final class SearchService
                     continue;
                 }
 
-                $secret = ! empty($record['secret']);
+                // Hasła siedzą też w wartościach złożonych (np. wp_mail_smtp: smtp.pass): opcja, meta albo wiersz SQL
+                // z serializacją lub JSON-em i kluczem o nazwie sekretu nie pokazuje fragmentu treści.
+                $nested = ! in_array($record['resource_type'] ?? $area, array('post', 'file', 'comment', 'term'), true)
+                    && preg_match('/^\s*(?:[aO]:\d+:|\{|\[)/', $content) === 1
+                    && \ASM\Resources\SecretDetector::isSecretName($content);
+                $secret = ! empty($record['secret']) || $nested;
                 $results[] = array(
                     'resource_type' => (string) ($record['resource_type'] ?? $area),
                     'resource_id' => (string) ($record['resource_id'] ?? ''),

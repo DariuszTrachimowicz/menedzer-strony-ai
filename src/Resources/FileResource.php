@@ -159,7 +159,8 @@ final class FileResource
             return;
         }
 
-        if ($this->mode === 'create' && file_exists($resolved)) {
+        // Zerwane dowiązanie symboliczne nie „istnieje”, a zapis by je zastąpił.
+        if ($this->mode === 'create' && (file_exists($resolved) || is_link($resolved))) {
             throw new OperationFailure('asm_file_exists', 'Plik już istnieje. Istniejący plik zmienia się akcją file.write albo file.patch.');
         }
         $current = is_file($resolved) ? file_get_contents($resolved) : '';
@@ -320,9 +321,9 @@ final class FileResource
         }
         chmod($temporary, $permissions > 0 ? $permissions : 0644);
         // Tworzenie: link() nie zastąpi pliku, który ktoś założył po naszym sprawdzeniu (rename by go nadpisał).
-        if ($exclusive && @link($temporary, $path)) {
+        if ($exclusive && function_exists('link') && @link($temporary, $path)) {
             @unlink($temporary);
-        } elseif ($exclusive && file_exists($path)) {
+        } elseif ($exclusive && (file_exists($path) || is_link($path))) {
             @unlink($temporary);
             throw new OperationFailure('asm_file_exists', 'Plik już istnieje. Istniejący plik zmienia się akcją file.write albo file.patch.');
         } elseif (! rename($temporary, $path)) {

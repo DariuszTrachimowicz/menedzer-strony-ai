@@ -30,7 +30,7 @@ Bezpieczeństwo:
 
 Pozostałe:
 
-- Search (S-01, S-02): fraza jest filtrowana w SQL, bez rewizji, ze stronicowaniem `filters.limit` i `filters.offset`. Gdy wyników jest więcej, lista kończy się wierszem `resource_type: search_truncated`, a błąd źródła (np. odmowa zapytania SQL) daje wiersz `search_error`, nie pustą listę.
+- Search (S-01, S-02): fraza jest filtrowana w SQL, bez rewizji, ze stronicowaniem `filters.limit` i `filters.offset`. Gdy wyników jest więcej, lista kończy się wierszem `resource_type: search_truncated`, a błąd źródła (np. odmowa zapytania SQL) daje wiersz `search_error`, nie pustą listę. Opcja, meta albo wiersz SQL z wartością złożoną (serializacja, JSON), w której jest klucz o nazwie sekretu, nie pokazuje fragmentu treści.
 - Retention (J-07, N-05): wpisy `asm_audit` starsze niż 30 dni są usuwane partiami. `uninstall.php` usuwa tabele, opcje, zdarzenie sprzątania i kopie tej instalacji (nie robi nic, gdy usuwana jest druga kopia wtyczki, a działa inna); `asm_mcp_install_id` zostaje z nową wartością.
 - Testy: `bash tests/run.sh` uruchamia `php -l` i wszystkie testy bez WordPressa. `build.py` odmawia przy nieczystym drzewie, niezgodnych numerach wersji i padających testach. Nowe testy integracyjne w `tests/integration/`.
 

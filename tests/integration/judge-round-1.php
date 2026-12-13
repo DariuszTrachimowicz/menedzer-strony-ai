@@ -39,6 +39,36 @@ $check(! empty($update['exists']) && ($update['state']['id'] ?? '') === $own, 'R
 $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'akismet/nie-ten-plik.php')), 'asm_resource_not_found') && is_dir(WP_PLUGIN_DIR . '/akismet'), 'R-06: błędny plik główny odrzucony, katalog wtyczki zostaje');
 $check(! empty((new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'hello.php'))['single_file']), 'R-06: wtyczka jednoplikowa ma podgląd');
 
+// T-01: druga (starsza) kopia Menedżera w innym katalogu też jest chroniona przed usunięciem.
+$copy = WP_PLUGIN_DIR . '/asm-stara-kopia';
+if (is_writable(WP_PLUGIN_DIR)) {
+    mkdir($copy);
+    file_put_contents($copy . '/stara.php', "<?php\n/*\nPlugin Name: Stara kopia ASM\nVersion: 2.9.6\n*/\n");
+    file_put_contents($copy . '/uninstall.php', "<?php\n// update_option('asm_mcp_install_id', 'x');\n");
+    wp_cache_delete('plugins', 'plugins');
+    $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'asm-stara-kopia/stara.php')), 'asm_component_protected') && is_dir($copy), 'T-01: usunięcie starszej kopii Menedżera odrzucone');
+    unlink($copy . '/stara.php');
+    unlink($copy . '/uninstall.php');
+    rmdir($copy);
+    wp_cache_delete('plugins', 'plugins');
+}
+
+// T-03: file.create nie zastępuje zerwanego dowiązania symbolicznego.
+$uploads = wp_upload_dir()['basedir'];
+wp_mkdir_p($uploads);
+$dangling = $uploads . '/asm-test-dowiazanie.txt';
+if (@symlink($uploads . '/asm-nie-ma-takiego-pliku', $dangling)) {
+    $files = new ASM\Resources\FileResource('create', new ASM\Filesystem\PathPolicy(array(ABSPATH)), $storage);
+    $refused = false;
+    try {
+        $files->applyWithSnapshot(array('path' => 'wp-content/uploads/asm-test-dowiazanie.txt'), array('content' => 'x'), array('exists' => false));
+    } catch (ASM\Operations\OperationFailure $error) {
+        $refused = true;
+    }
+    $check($refused && is_link($dangling), 'T-03: zerwane dowiązanie zostaje, file.create odmawia');
+    unlink($dangling);
+}
+
 // R-07: pierwsza pozycja z kolejnością 0 nie przeskakuje na koniec po zmianie samego tytułu.
 $menuId = (int) wp_create_nav_menu('Menu sędziego ' . bin2hex(random_bytes(3)));
 $first = (int) wp_update_nav_menu_item($menuId, 0, array('menu-item-title' => 'Pierwsza', 'menu-item-url' => 'https://example.test/1', 'menu-item-status' => 'publish'));

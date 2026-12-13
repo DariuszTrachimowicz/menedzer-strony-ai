@@ -107,6 +107,11 @@ $db->rows = array(array('post_title' => 'abcdef'));
 assert($search->search(array('database'), 'abcdef', array('query' => "SELECT option_value AS post_title FROM wp_options WHERE option_name = 'stripe_secret_key' LIMIT 5"))[0]['context'] === '[REDACTED]', 'nazwa sekretu w warunku też ukrywa wynik');
 assert($search->search(array('database'), 'abcdef', array('query' => 'SELECT user_pass AS post_title FROM wp_users LIMIT 5'))[0]['context'] === '[REDACTED]');
 
+// T-02: hasło w wartości złożonej nie trafia do kontekstu.
+$db->rows = array(array('v' => 'a:1:{s:4:"smtp";a:2:{s:4:"host";s:9:"abcdef.pl";s:4:"pass";s:6:"tajne1";}}'), array('v' => 'abcdef zwykły tekst o pass'));
+$nested = $search->search(array('database'), 'abcdef', array('query' => 'SELECT v FROM wp_x LIMIT 5'));
+assert($nested[0]['context'] === '[REDACTED]' && $nested[0]['redacted'] === true && $nested[1]['context'] !== '[REDACTED]', 'wartość złożona z kluczem pass ukryta, zwykły tekst nie');
+
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.
 $transient = (object) array(
     'checked' => array('premium/premium.php' => '1.0.0', 'inna/inna.php' => '2.0.0'),

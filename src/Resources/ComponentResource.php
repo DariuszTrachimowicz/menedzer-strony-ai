@@ -87,7 +87,7 @@ final class ComponentResource
         // Usunięcie uruchamia uninstall.php, czyli kasuje tabele i kopie w trakcie własnej operacji.
         // Także po rzeczywistej ścieżce: do tego samego katalogu może prowadzić dowiązanie o innej nazwie.
         if ($this->type === 'plugin' && in_array($this->action, array('delete', 'deactivate'), true)
-            && ($id === plugin_basename(ASM_PLUGIN_FILE) || realpath($path) === realpath(dirname(ASM_PLUGIN_FILE)))) {
+            && ($id === plugin_basename(ASM_PLUGIN_FILE) || realpath($path) === realpath(dirname(ASM_PLUGIN_FILE)) || $this->isOwnCopy($path))) {
             throw new OperationFailure('asm_component_protected', 'Menedżera Strony AI nie wyłącza się ani nie usuwa przez połączenie AI. Zrób to w panelu WordPressa.');
         }
         $singleFile = ! is_dir($path);
@@ -330,6 +330,13 @@ final class ComponentResource
             throw new OperationFailure('asm_component_download_missing', 'Repozytorium nie zwróciło paczki komponentu.');
         }
         return (string) $api->download_link;
+    }
+
+    /** Druga kopia Menedżera (także starsza): jej uninstall.php skasowałby połączenia i dane działającej instalacji. */
+    private function isOwnCopy(string $path): bool
+    {
+        $uninstall = $path . DIRECTORY_SEPARATOR . 'uninstall.php';
+        return is_dir($path) && is_file($uninstall) && strpos((string) file_get_contents($uninstall), 'asm_mcp_') !== false;
     }
 
     private function componentPath(string $id): string

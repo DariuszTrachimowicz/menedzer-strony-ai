@@ -229,8 +229,10 @@ final class ContentResource
         } elseif (! get_post($postId)) {
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono wpisu.');
         }
-        $this->wrote = true;
+        // Flaga dopiero po wykonanym zapisie: sam odczyt wpisu niczego nie zmienił.
+        $this->wrote = (bool) $fields;
         $this->applyChangeMeta($postId, $change);
+        $this->wrote = $this->wrote || ! empty($change['meta']);
         $this->assignTerms($postId, $terms);
         return null;
     }

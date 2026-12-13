@@ -13,7 +13,7 @@ if (! defined('WP_UNINSTALL_PLUGIN')) {
 }
 
 // Usuwana jest inna kopia wtyczki niż ta, która właśnie działa (drugi katalog, stara paczka): dane zostają.
-if (defined('ASM_PLUGIN_FILE') && realpath(dirname(ASM_PLUGIN_FILE)) !== realpath(__DIR__)) {
+if (defined('ASM_PLUGIN_FILE') && (realpath(__DIR__) === false || realpath(dirname(ASM_PLUGIN_FILE)) !== realpath(__DIR__))) {
     return;
 }
 
