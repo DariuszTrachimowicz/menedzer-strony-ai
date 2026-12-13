@@ -11,5 +11,5 @@ ASM\Updater::hooks();
 assert(($GLOBALS['hooks']['plugins_api'] ?? 0) > 20, 'plugins_api priority');
 // Okno szczegółów: WordPress 7.1.5 ostrzega, gdy version_compare(wersja, tested, '<=') jest fałszywe.
 $src = (string) file_get_contents(ASM_PLUGIN_DIR . 'src/Updater.php');
-assert(preg_match("~'tested' => '([0-9.]+)'~", $src, $m) === 1 && version_compare('7.1.5', $m[1], '<='), 'tested >= 7.1.5');
+assert(preg_match("~const TESTED = '([0-9.]+)'~", $src, $m) === 1 && version_compare('7.1.5', $m[1], '<='), 'tested >= 7.1.5');
 echo "OK\n";
