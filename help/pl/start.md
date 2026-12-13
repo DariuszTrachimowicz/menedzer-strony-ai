@@ -21,7 +21,7 @@ Nie trzeba kopiować poświadczenia, instalować Node ani tworzyć pliku JSON dl
 
 ## Zarządzanie dostępem
 
-Połączenia pokazują tylko dostęp Twojego konta. Cofnij dostęp blokuje kolejne żądania. Usuń połączenie dodatkowo ukrywa wpis z listy. Historia pozostaje zgodnie z retencją: audyt i zakończone operacje przez 30 dni, operacje w toku i z nieustalonym wynikiem do wyjaśnienia.
+Połączenia pokazują tylko dostęp Twojego konta. Cofnij dostęp blokuje kolejne żądania. Usuń połączenie dodatkowo ukrywa wpis z listy. Historia pozostaje zgodnie z retencją: aktywność połączeń AI i zakończone operacje przez 30 dni, operacje w toku i z nieustalonym wynikiem do wyjaśnienia. Dziennik natywnego API (tabela asm_audit) nie jest czyszczony automatycznie.
 
 Bezterminowo oznacza brak daty końca zgody. Uprawnienia konta, właściciel, powiązanie instalacji i cofnięcie są nadal sprawdzane. Token dostępu OAuth wygasa po godzinie; aplikacja odnawia go w ramach ważnej zgody. Zmiana terminu nie przywraca wygasłego, cofniętego lub usuniętego połączenia.
 

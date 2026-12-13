@@ -12,7 +12,7 @@
 
 429: odczekaj minutę zgodnie z Retry-After. Ogranicz równoległość. Nie uruchamiaj pętli ponawiania zapisów. Limit modelu dostawcy jest odrębnym limitem konta.
 
-503: sprawdź wersję ASM 2.1.0, stan DB, tabele InnoDB i prywatny magazyn ASM poza webrootem. Błąd po zapisie wymaga sprawdzenia skutku, a nie nowej próby execute.
+503: sprawdź, czy Menedżer Strony AI jest włączony i aktualny, stan DB, tabele InnoDB i prywatny magazyn ASM poza webrootem. Błąd po zapisie wymaga sprawdzenia skutku, a nie nowej próby execute.
 
 ENOENT w stdio: sprawdź pełne ścieżki Node i bridge.mjs. Mostek nie wymaga npm ani innych pakietów. Node musi mieć wersję co najmniej 20.
 
