@@ -105,8 +105,13 @@ final class PrivateStorage
                 continue;
             }
             $result['directories']++;
-            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)) as $item) {
-                $result['bytes'] += $item->isFile() && ! $item->isLink() ? (int) @filesize($item->getPathname()) : 0;
+            // Nieczytelny albo znikający w trakcie katalog nie może wyłączyć panelu ani zastąpić błędu asm_storage_full: rozmiar bywa wtedy zaniżony.
+            try {
+                foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS)) as $item) {
+                    $result['bytes'] += $item->isFile() && ! $item->isLink() ? (int) @filesize($item->getPathname()) : 0;
+                }
+            } catch (\Throwable $error) {
+                continue;
             }
         }
         return $result;
