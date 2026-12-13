@@ -336,7 +336,16 @@ final class ComponentResource
     private function isOwnCopy(string $path): bool
     {
         $uninstall = $path . DIRECTORY_SEPARATOR . 'uninstall.php';
-        return is_dir($path) && is_file($uninstall) && strpos((string) file_get_contents($uninstall), 'asm_mcp_') !== false;
+        if (! is_dir($path) || ! is_file($uninstall) || strpos((string) file_get_contents($uninstall), 'asm_mcp_') === false) {
+            return false;
+        }
+        // Sam znacznik w cudzym uninstall.php nie wystarcza: kopia ma też plik główny ze stałą ASM_VERSION.
+        foreach ((array) glob($path . DIRECTORY_SEPARATOR . '*.php') as $file) {
+            if (strpos((string) file_get_contents((string) $file), "define('ASM_VERSION'") !== false) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function componentPath(string $id): string

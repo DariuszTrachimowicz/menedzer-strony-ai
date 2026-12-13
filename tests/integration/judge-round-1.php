@@ -40,13 +40,13 @@ $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $
 $check(! empty((new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'hello.php'))['single_file']), 'R-06: wtyczka jednoplikowa ma podgląd');
 
 // T-01: druga (starsza) kopia Menedżera w innym katalogu też jest chroniona przed usunięciem.
-$copy = WP_PLUGIN_DIR . '/asm-stara-kopia';
-if (is_writable(WP_PLUGIN_DIR)) {
-    mkdir($copy);
-    file_put_contents($copy . '/stara.php', "<?php\n/*\nPlugin Name: Stara kopia ASM\nVersion: 2.9.6\n*/\n");
+$copyName = 'asm-test-kopia-' . bin2hex(random_bytes(4));
+$copy = WP_PLUGIN_DIR . '/' . $copyName;
+if (is_writable(WP_PLUGIN_DIR) && mkdir($copy)) {
+    file_put_contents($copy . '/stara.php', "<?php\n/*\nPlugin Name: Stara kopia ASM\nVersion: 2.9.6\n*/\nif (false) { define('ASM_VERSION', '2.9.6'); }\n");
     file_put_contents($copy . '/uninstall.php', "<?php\n// update_option('asm_mcp_install_id', 'x');\n");
     wp_cache_delete('plugins', 'plugins');
-    $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => 'asm-stara-kopia/stara.php')), 'asm_component_protected') && is_dir($copy), 'T-01: usunięcie starszej kopii Menedżera odrzucone');
+    $check($fails(fn() => (new ASM\Resources\ComponentResource('plugin', 'delete', $storage))->snapshot(array('id' => $copyName . '/stara.php')), 'asm_component_protected') && is_dir($copy), 'T-01: usunięcie starszej kopii Menedżera odrzucone');
     unlink($copy . '/stara.php');
     unlink($copy . '/uninstall.php');
     rmdir($copy);

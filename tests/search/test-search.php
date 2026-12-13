@@ -111,6 +111,19 @@ assert($search->search(array('database'), 'abcdef', array('query' => 'SELECT use
 $db->rows = array(array('v' => 'a:1:{s:4:"smtp";a:2:{s:4:"host";s:9:"abcdef.pl";s:4:"pass";s:6:"tajne1";}}'), array('v' => 'abcdef zwykły tekst o pass'));
 $nested = $search->search(array('database'), 'abcdef', array('query' => 'SELECT v FROM wp_x LIMIT 5'));
 assert($nested[0]['context'] === '[REDACTED]' && $nested[0]['redacted'] === true && $nested[1]['context'] !== '[REDACTED]', 'wartość złożona z kluczem pass ukryta, zwykły tekst nie');
+$inner = serialize(array('host' => 'abcdef.pl', 'pwd' => 'tajne1'));
+$db->rows = array(
+    array('v' => $inner),
+    array('v' => serialize($inner)),
+    array('v' => 'C:5:"Klasa":20:{abcdef nieznane dane}'),
+    array('v' => 'O:5:"Klasa":1:{s:8:"password";s:6:"abcdef";}'),
+    array('v' => '  {"smtp":{"host":"abcdef","api_key":"x"}}'),
+    array('v' => 'a:2:{uszkodzone abcdef'),
+    array('v' => '[{"elType":"widget","settings":{"title":"abcdef Polityka cookies i passion"}}]'),
+    array('v' => serialize(array('tytul' => 'abcdef o sesjach i tokenach'))),
+);
+$cases = array_column($search->search(array('database'), 'abcdef', array('query' => 'SELECT v FROM wp_x LIMIT 50')), 'redacted');
+assert($cases === array(true, true, true, true, true, true, false, false), 'U-01, U-02: ' . json_encode($cases));
 
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.
 $transient = (object) array(

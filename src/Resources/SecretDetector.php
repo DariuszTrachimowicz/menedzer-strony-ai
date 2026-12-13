@@ -9,7 +9,7 @@ final class SecretDetector
     public static function isSecretName(string $name): bool
     {
         return preg_match(
-            '/(?:pass(?:word)?|secret|token|api[_-]?key|auth[_-]?key|salt|cookie|session)/i',
+            '/(?:pass(?:word)?|pwd|secret|token|api[_-]?key|auth[_-]?key|salt|cookie|session)/i',
             $name
         ) === 1;
     }

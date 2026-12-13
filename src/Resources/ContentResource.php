@@ -232,7 +232,6 @@ final class ContentResource
         // Flaga dopiero po wykonanym zapisie: sam odczyt wpisu niczego nie zmienił.
         $this->wrote = (bool) $fields;
         $this->applyChangeMeta($postId, $change);
-        $this->wrote = $this->wrote || ! empty($change['meta']);
         $this->assignTerms($postId, $terms);
         return null;
     }
@@ -258,8 +257,11 @@ final class ContentResource
         $stored = (string) $post->{$key};
         if ($key === 'post_name') {
             $slug = sanitize_title($value);
-            // Pusty slug WordPress wylicza sam, zajęty dostaje sufiks liczbowy.
-            return $slug === '' ? $stored !== '' : $stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1;
+            // Pusty slug WordPress wylicza z tytułu (szkic zostaje z pustym: to łapie porównanie dosłowne), zajęty dostaje sufiks liczbowy.
+            if ($slug === '') {
+                $slug = in_array((string) $post->post_status, array('draft', 'pending', 'auto-draft'), true) ? '' : sanitize_title((string) $post->post_title);
+            }
+            return $slug !== '' && ($stored === $slug || preg_match('/^' . preg_quote($slug, '/') . '-\d+$/D', $stored) === 1);
         }
         if ($key === 'post_date' || $key === 'post_date_gmt') {
             $date = $value === '' ? false : date_create($value);
@@ -501,6 +503,7 @@ final class ContentResource
             } else {
                 update_post_meta($postId, (string) $key, wp_slash($value));
             }
+            $this->wrote = true;
         }
     }
 
@@ -573,6 +576,7 @@ final class ContentResource
             if (is_wp_error($result)) {
                 throw new OperationFailure('asm_term_write_failed', $result->get_error_message());
             }
+            $this->wrote = true;
         }
     }
 
