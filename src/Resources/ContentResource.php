@@ -123,8 +123,9 @@ final class ContentResource
     private function assertNotRevision(int $postId): void
     {
         $post = $postId > 0 ? get_post($postId) : null;
-        if ($this->mode !== 'create' && $this->mode !== 'delete' && $post && $post->post_type === 'revision') {
-            throw new OperationFailure('asm_unsupported_target', 'Rewizji ani autozapisu nie zmienia się przez połączenie AI. Zmień wpis nadrzędny.');
+        // Także kosz: czas przeniesienia do kosza trafiłby do wpisu nadrzędnego i skrócił jego pobyt w koszu.
+        if ($this->mode !== 'create' && $post && $post->post_type === 'revision') {
+            throw new OperationFailure('asm_unsupported_target', 'Rewizji ani autozapisu nie zmienia się i nie usuwa przez połączenie AI. Zmień wpis nadrzędny.');
         }
     }
 
@@ -472,6 +473,10 @@ final class ContentResource
      */
     private function assertSupportedChange(array $change): void
     {
+        // Załącznik ma własne akcje media.* (usunięcie wpisu-załącznika kasuje plik z dysku), rewizje tworzy sam WordPress.
+        if (in_array($change['post_type'] ?? '', array('attachment', 'revision'), true)) {
+            throw new OperationFailure('asm_unsupported_target', 'Typu attachment ani revision nie ustawia się akcjami content.*. Pliki obsługują akcje media.*.');
+        }
         $allowed = array_merge($this->postFieldNames(), array('meta', 'terms'));
         $unknown = array_values(array_diff(array_map('strval', array_keys($change)), $allowed));
         if ($unknown) {

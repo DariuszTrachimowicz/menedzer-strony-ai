@@ -124,10 +124,11 @@ $db->rows = array(
     array('v' => '{"password":"abcdef", uszkodzony'),
     array('v' => 's:99:"password abcdef'),
     array('v' => '{"\u0070assword":"abcdef"}'),
+    array('v' => '{"\u0070assword":"abcdef", uszkodzony'),
     array('v' => json_encode(array('a' => array('b' => array('c' => array('d' => array('e' => array('f' => array('g' => array('h' => array('i' => array('j' => 'abcdef cookies')))))))))))),
 );
 $cases = array_column($search->search(array('database'), 'abcdef', array('query' => 'SELECT v FROM wp_x LIMIT 50')), 'redacted');
-assert($cases === array(true, true, true, true, true, false, false, false, true, true, true, false), 'U-01, U-02, V-01, V-03: ' . json_encode($cases));
+assert($cases === array(true, true, true, true, true, false, false, false, true, true, true, true, false), 'U-01, U-02, V-01, V-03: ' . json_encode($cases));
 
 // S-03: z danych aktualizacji zostaje nazwa i wersje, bez adresu paczki z kluczem licencji.
 $transient = (object) array(

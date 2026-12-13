@@ -110,7 +110,7 @@ final class SearchService
                 ? @unserialize($text, array('allowed_classes' => false, 'max_depth' => 64))
                 : json_decode($text, true, 64);
             if ($decoded === false || $decoded === null) {
-                return $raw;
+                return $raw || $escaped;
             }
             return self::nestedSecret($decoded, $depth + 1);
         }

@@ -81,6 +81,21 @@ foreach (array('update' => array('meta' => array('footnotes' => 'aktualne przypi
     $check($revisionId > 0 && $fails(fn() => $content->snapshotWithChange($revisionTarget, $contentChange), 'asm_unsupported_target') && $fails(fn() => $content->apply($revisionTarget, $contentChange), 'asm_unsupported_target'), 'W-01: content.' . $contentMode . ' na rewizji odrzucone');
 }
 $check(get_post_meta($parentPost, 'footnotes', true) === 'aktualne przypisy', 'W-01: przypisy wpisu nadrzędnego bez zmian');
+// X-01: rewizji nie przenosi się do kosza ani nie usuwa: meta kosza trafiłoby do wpisu nadrzędnego.
+foreach (array(array(), array('force' => true)) as $deleteChange) {
+    $deleteContent = new ASM\Resources\ContentResource('delete');
+    $check($fails(fn() => $deleteContent->snapshotWithChange(array('type' => 'posts', 'id' => $revisionId), $deleteChange), 'asm_unsupported_target') && $fails(fn() => $deleteContent->apply(array('type' => 'posts', 'id' => $revisionId), $deleteChange), 'asm_unsupported_target'), 'X-01: content.delete rewizji odrzucone' . ($deleteChange ? ' (force)' : ''));
+}
+$check(get_post($revisionId) !== null && ! metadata_exists('post', $parentPost, '_wp_trash_meta_time'), 'X-01: rewizja zostaje, wpis nadrzędny bez meta kosza');
+// X-02: content.create nie tworzy załącznika wskazującego istniejący plik.
+$existingFile = wp_upload_dir()['basedir'] . '/asm-test-istniejacy.txt';
+wp_mkdir_p(dirname($existingFile));
+file_put_contents($existingFile, 'plik biblioteki');
+$attachmentChange = array('post_type' => 'attachment', 'post_title' => 'Podstawiony', 'post_status' => 'draft', 'meta' => array('_wp_attached_file' => 'asm-test-istniejacy.txt'));
+$createContent = new ASM\Resources\ContentResource('create');
+$check($fails(fn() => $createContent->snapshotWithChange(array('type' => 'posts'), $attachmentChange), 'asm_unsupported_target') && $fails(fn() => $createContent->apply(array('type' => 'posts'), $attachmentChange), 'asm_unsupported_target') && is_file($existingFile), 'X-02: content.create typu attachment odrzucone, plik zostaje');
+$check($fails(fn() => (new ASM\Resources\ContentResource('update'))->apply(array('type' => 'posts', 'id' => $parentPost), array('post_type' => 'attachment')), 'asm_unsupported_target') && get_post_type($parentPost) === 'post', 'X-02: zmiana typu wpisu na attachment odrzucona');
+unlink($existingFile);
 wp_delete_post($parentPost, true);
 
 // R-07: pierwsza pozycja z kolejnością 0 nie przeskakuje na koniec po zmianie samego tytułu.
