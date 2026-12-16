@@ -95,7 +95,20 @@ $appPasswords = (array) get_user_meta($adminId, '_application_passwords', true);
 $check((string) get_userdata($adminId)->user_pass === $passAfterPanel && get_user_meta($adminId, 'nickname', true) === 'Admin testowy' && get_userdata($adminId)->has_cap('manage_options') && ($appPasswords[0]['uuid'] ?? '') === 'nowe-z-panelu', 'cofnięcie zmiany administratora: pseudonim wraca, hasło, hasła aplikacji i uprawnienia z panelu zostają');
 $check($userOp->verifyRollback(array('id' => $adminId), $userSnapshot) === true, 'weryfikacja cofnięcia konta administratora: true mimo celowo zachowanych danych dostępu');
 // Subskrybent z indywidualnym manage_options, odebranym później: chroniony według kopii.
-$powerId = (int) wp_insert_user(array('user_login' => 'zaufany', 'user_email' => 'zaufany@example.test', 'user_pass' => 'Stare-Haslo-1', 'role' => 'subscriber'));
+// Stałe loginy z poprzedniego przebiegu powodowały rzutowanie WP_Error na identyfikator 1.
+$runId = bin2hex(random_bytes(6));
+$testUser = static function (string $name, string $role) use ($runId): int {
+    $login = $name . '-' . $runId;
+    $result = wp_insert_user(array(
+        'user_login' => $login, 'user_email' => $login . '@example.test',
+        'user_pass' => wp_generate_password(), 'role' => $role,
+    ));
+    if (is_wp_error($result)) {
+        throw new RuntimeException($result->get_error_message());
+    }
+    return $result;
+};
+$powerId = $testUser('zaufany', 'subscriber');
 get_userdata($powerId)->add_cap('manage_options');
 $powerOp = new ASM\Resources\UserResource('update');
 $powerSnapshot = $powerOp->snapshot(array('id' => $powerId));
@@ -106,11 +119,12 @@ $powerOp->rollback(array('id' => $powerId), $powerSnapshot);
 clean_user_cache($powerId);
 $check((string) get_userdata($powerId)->user_pass === $powerPass && ! get_userdata($powerId)->has_cap('manage_options'), 'konto z indywidualnym manage_options w kopii: hasło i uprawnienia z panelu zostają');
 // Własna rola z manage_options odebranym po kopii: ochrona zapisana w kopii.
-add_role('kierownik', 'Kierownik', array('read' => true, 'manage_options' => true));
-$roleId = (int) wp_insert_user(array('user_login' => 'kierownik1', 'user_email' => 'kier@example.test', 'user_pass' => 'Stare-Haslo-4', 'role' => 'kierownik'));
+$testRole = 'kierownik_' . $runId;
+add_role($testRole, 'Kierownik', array('read' => true, 'manage_options' => true));
+$roleId = $testUser('kierownik1', $testRole);
 $roleOp = new ASM\Resources\UserResource('update');
 $roleSnapshot = $roleOp->snapshot(array('id' => $roleId));
-get_role('kierownik')->remove_cap('manage_options');
+get_role($testRole)->remove_cap('manage_options');
 wp_set_password('Nowe-Haslo-4', $roleId);
 $rolePass = (string) get_userdata($roleId)->user_pass;
 $roleOp->rollback(array('id' => $roleId), $roleSnapshot);
@@ -118,20 +132,25 @@ clean_user_cache($roleId);
 $check((string) get_userdata($roleId)->user_pass === $rolePass, 'rola z manage_options odebranym po kopii: hasło z panelu zostaje');
 // Cofnięcie user.create nie usuwa konta awansowanego później na administratora ani konta z treścią.
 $created = new ASM\Resources\UserResource('create');
-$promotedId = (int) wp_insert_user(array('user_login' => 'awansowany', 'user_email' => 'awans@example.test', 'user_pass' => 'Haslo-5', 'role' => 'subscriber'));
+$promotedId = $testUser('awansowany', 'subscriber');
 (new WP_User($promotedId))->set_role('administrator');
 $check($fails(static fn() => $created->rollback(array('id' => $promotedId), array('exists' => false)), 'asm_user_privileged') && get_userdata($promotedId) !== false, 'cofnięcie user.create nie usuwa awansowanego administratora');
-$authorId = (int) wp_insert_user(array('user_login' => 'autor1', 'user_email' => 'autor1@example.test', 'user_pass' => 'Haslo-6', 'role' => 'author'));
+$authorId = $testUser('autor1', 'author');
 wp_insert_post(array('post_title' => 'Wpis autora', 'post_status' => 'publish', 'post_author' => $authorId));
 $check($fails(static fn() => $created->rollback(array('id' => $authorId), array('exists' => false)), 'asm_user_rollback_has_content') && get_userdata($authorId) !== false, 'cofnięcie user.create nie usuwa konta z wpisami');
-$plainId = (int) wp_insert_user(array('user_login' => 'pusty1', 'user_email' => 'pusty1@example.test', 'user_pass' => 'Haslo-7', 'role' => 'subscriber'));
+$plainId = $testUser('pusty1', 'subscriber');
 $created->rollback(array('id' => $plainId), array('exists' => false));
 $check(get_userdata($plainId) === false, 'cofnięcie user.create usuwa świeże, puste konto');
 // Administrator usunięty w panelu po kopii nie wraca przez cofnięcie.
-$goneId = (int) wp_insert_user(array('user_login' => 'drugiadmin', 'user_email' => 'drugi@example.test', 'user_pass' => 'Haslo-Admina-3', 'role' => 'administrator'));
+$goneId = $testUser('drugiadmin', 'administrator');
 $goneSnapshot = (new ASM\Resources\UserResource('update'))->snapshot(array('id' => $goneId));
 wp_delete_user($goneId);
 $check($fails(static fn() => (new ASM\Resources\UserResource('update'))->rollback(array('id' => $goneId), $goneSnapshot), 'asm_user_privileged') && get_userdata($goneId) === false, 'usunięty administrator nie wraca przez cofnięcie');
+
+foreach (array($powerId, $roleId, $promotedId, $authorId) as $fixtureId) {
+    wp_delete_user($fixtureId);
+}
+remove_role($testRole);
 
 // 8. Filtr SQL analizuje to, co wykona baza.
 $policy = new ASM\Database\QueryPolicy(DB_NAME);

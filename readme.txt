@@ -4,7 +4,7 @@ Tags: ai, mcp, oauth, administration
 Requires at least: 7.1
 Requires PHP: 8.2
 Tested up to: 7.2
-Stable tag: 2.10.2
+Stable tag: 2.10.3
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -61,7 +61,7 @@ Opis produktu: https://d-x.pl/wtyczki/menedzer-strony-ai/
 == Installation ==
 
 1. Zrób kopię bazy danych i plików strony.
-2. W panelu WordPressa wybierz Wtyczki, Dodaj wtyczkę, Wyślij wtyczkę na serwer i wskaż plik `ai-site-manager-2.10.2.zip`. Przy aktualizacji wybierz zastąpienie obecnej wersji.
+2. W panelu WordPressa wybierz Wtyczki, Dodaj wtyczkę, Wyślij wtyczkę na serwer i wskaż plik `ai-site-manager-2.10.3.zip`. Przy aktualizacji wybierz zastąpienie obecnej wersji.
 3. W pliku `wp-config.php` ustaw stałą `ASM_PRIVATE_STORAGE` na katalog poza katalogiem publicznym. Przykład jest w pliku README.md.
 4. Otwórz Menedżer Strony AI w menu kokpitu, pod pozycją Kokpit. Nagłówek pokaże, czy HTTPS i magazyn kopii są gotowe.
 5. Skopiuj adres ze strony Start i dodaj połączenie w Claude. Zaloguj się do strony i zatwierdź wybrany zakres.
@@ -103,6 +103,12 @@ Wtyczka sprawdza nowe wydania w serwisie GitHub i stamtąd pobiera paczkę aktua
 Wyniki narzędzi trafiają do aplikacji klienta i mogą być przetwarzane przez dostawcę modelu. Pobieranie dokumentów tożsamości jest ograniczone do dwóch oficjalnych adresów HTTPS Claude. Wtyczka nie wymaga kluczy dostawcy modelu i nie wysyła telemetrii do autora.
 
 == Changelog ==
+
+= 2.10.3, 16 grudnia 2026 =
+
+* Planowanie wpisu wymaga daty odległej o co najmniej minutę także w chwili wykonania.
+* Po przerwaniu podmiany tekstu wtyczka porównuje wynik z pełną treścią odtworzoną z kopii.
+* Dokładniejsza weryfikacja adresów szkiców i końcówek liczbowych.
 
 = 2.10.2, 13 grudnia 2026 =
 
@@ -281,6 +287,9 @@ Pełne zarządzanie przez MCP w istniejącym kontrakcie asm/v2, dynamiczne upraw
 * Neutralny popup i zachowanie istniejących ustawień przy aktualizacji.
 
 == Upgrade Notice ==
+
+= 2.10.3 =
+Przy planowaniu wpisów pozostaw co najmniej minutę zapasu. Dla wcześniejszych podglądów ze zbyt bliską datą przygotuj nowy termin.
 
 = 2.10.2 =
 Drobne poprawki cofania zmian i weryfikacji adresu wpisu.

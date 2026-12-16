@@ -281,8 +281,10 @@ $check($delete->verifyRollback($m, $deleteSnapshot) === true && hash_file('sha25
 
 // Sprzątanie.
 wp_delete_attachment($attachmentId, true);
-foreach ((array) glob($dir . '/{,.}[!.]*', GLOB_BRACE) as $leftover) {
-    @unlink((string) $leftover);
+foreach (new DirectoryIterator($dir) as $leftover) {
+    if (! $leftover->isDot() && $leftover->isFile()) {
+        unlink($leftover->getPathname());
+    }
 }
 @rmdir($dir);
 

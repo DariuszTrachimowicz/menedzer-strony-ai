@@ -9,6 +9,8 @@ if (ini_get('zend.assertions') !== '1') { fwrite(STDERR, "Uruchom z -d zend.asse
 define('ASM_PLUGIN_DIR', dirname(__DIR__, 2) . '/');
 define('EMPTY_TRASH_DAYS', 30);
 define('MEDIA_TRASH', false);
+define('MINUTE_IN_SECONDS', 60);
+function wp_timezone() { return new DateTimeZone('Europe/Warsaw'); }
 
 final class WP_Error {
     public function __construct(private string $code = '', private string $message = '', private $data = null) {}
@@ -204,7 +206,37 @@ assert(get_post(10)->post_content === 'Ala ma kota. Usuń to zdanie. Koniec.');
 // Zwykła podmiana bez zmian w zachowaniu.
 $ch = array('field' => 'post_content', 'old' => 'kota', 'new' => 'psa', 'expected_occurrences' => 1);
 $r->apply($t, $ch);
-assert($r->verify($t, $ch) === true && $r->verify($t, array('old' => 'psa', 'new' => 'chomika') + $ch) === false);
+assert($r->verify($t, $ch) === true && $r->verify($t, array('old' => 'psa', 'new' => 'chomika') + $ch) === null, 'inna operacja bez dowodu nie korzysta z zapamiętanego wyniku');
+
+// Ponowna ocena korzysta wyłącznie z kopii danego wpisu.
+$fresh = new C('replace');
+$t = post(18, array('post_content' => 'A B'));
+$ch = array('field' => 'content', 'old' => 'A', 'new' => 'B');
+$copy = $fresh->snapshotWithChange($t, $ch);
+assert($fresh->verifyReplacementFromSnapshot($t, $ch, $copy) === false);
+get_post(18)->post_content = 'B B';
+assert($fresh->verifyReplacementFromSnapshot($t, $ch, $copy) === true);
+assert($fresh->verifyReplacementFromSnapshot($t, $ch, array()) === null);
+get_post(18)->post_content = 'B B po cudzej edycji';
+assert($fresh->verifyReplacementFromSnapshot($t, $ch, $copy) === null);
+$t = post(19, array('post_content' => 'aabb'));
+$ch = array('old' => 'ab', 'new' => '');
+$copy = $fresh->snapshotWithChange($t, $ch);
+get_post(19)->post_content = 'ab';
+assert($fresh->verifyReplacementFromSnapshot($t, $ch, $copy) === true);
+assert($fresh->verifyReplacementFromSnapshot(array('id' => 18), $ch, $copy) === null);
+
+// Brak terminu i zbyt bliski termin nie mogą prowadzić do publikacji.
+$plan = new C('update');
+$change = array('post_status' => 'future');
+fails(fn() => $plan->snapshotWithChange($t, $change), 'asm_invalid_schedule');
+$change['post_date_gmt'] = gmdate('Y-m-d H:i:s', time() + 30);
+fails(fn() => $plan->apply($t, $change), 'asm_invalid_schedule');
+assert(! C::fieldMatches(get_post(19), 'post_status', 'future'));
+$change['post_date_gmt'] = gmdate('Y-m-d H:i:s', time() + 3600);
+$plan->snapshotWithChange($t, $change);
+$change['post_date'] = '2026-02-31 12:00:00';
+fails(fn() => $plan->snapshotWithChange($t, $change), 'asm_invalid_schedule');
 
 // 8. verify po normalizacji WordPressa: slug, data ISO, spacje w tytule, emoji.
 $u = new C('update');
@@ -215,7 +247,16 @@ $u->apply($t, $ch);
 $p = get_post(20);
 assert($p->post_title === 'Nowy tytuł' && $p->post_name === 'moj-wpis' && $p->post_date === '2026-12-20 10:00:00');
 assert($u->verify($t, $ch) === true, 'poprawny zapis po normalizacji to verified');
+foreach (array('0', '1', '02') as $badSuffix) {
+    $p->post_name = 'moj-wpis-' . $badSuffix;
+    assert($u->verify($t, $ch) === false);
+}
 $p->post_name = 'moj-wpis-2';
+foreach (array('draft', 'pending', 'auto-draft') as $status) {
+    $p->post_status = $status;
+    assert($u->verify($t, $ch) === false);
+}
+$p->post_status = 'publish';
 assert($u->verify($t, $ch) === null, 'sufiks liczbowy bez zajętego sluga to unknown (zajętość mogła się zmienić)');
 post(21, array('post_name' => 'moj-wpis'));
 assert($u->verify($t, $ch) === true, 'zajęty slug z sufiksem liczbowym');

@@ -19,6 +19,8 @@ $check = static function (bool $ok, string $name) use (&$failures): void {
 global $wpdb;
 $admin = get_users(array('role' => 'administrator', 'number' => 1))[0];
 $admin->add_cap('asm_full_control');
+// WP-CLI z --user może już mieć w pamięci ten sam obiekt sprzed add_cap().
+wp_set_current_user(0);
 wp_set_current_user($admin->ID);
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 

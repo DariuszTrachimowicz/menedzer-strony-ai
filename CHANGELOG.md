@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.3, 16 grudnia 2026
+
+- `content.create` i `content.update` z jawnym statusem `future` wymagają spójnej daty i co najmniej 60 sekund do publikacji. Kontrola obejmuje podgląd i zapis. Zmiana statusu na publiczny przed zapisem przerywa operację z kodem `asm_invalid_schedule`.
+- Po przerwanym `content.replace` silnik odtwarza oczekiwaną zawartość całego pola z kopii. Niezmienione pole oznacza nieudaną podmianę, a brak jednoznacznego dowodu daje stan `unknown`.
+- Przy ocenie adresów wpisów szkic, wpis oczekujący i automatyczny szkic nie otrzymują automatycznego sufiksu. Numeracja zaczyna się od 2 bez zer wiodących.
+- Testy integracyjne korzystają z odrębnych danych, działają bez GLOB_BRACE i nie wymagają zapisu w katalogu nadrzędnym WordPressa. Dodano testy harmonogramu i ponownej weryfikacji podmian.
+
 ## 2.10.2, 13 grudnia 2026
 
 Poprawki po teście na żywej stronie i po uwagach sędziego do 2.10.1.

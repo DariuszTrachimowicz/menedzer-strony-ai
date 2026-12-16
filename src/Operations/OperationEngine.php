@@ -210,10 +210,11 @@ final class OperationEngine
             || ($operation->action() === 'database.execute' && (empty($change['verification_query']) || empty($change['verification_hash'])))
             || (in_array($operation->action(), array('plugin.update', 'theme.update'), true) && empty($change['version']));
         try {
-            $verified = $noProof ? null : $this->requireHandler($operation)->verify(
-                $operation->target(),
-                $operation->change()
-            );
+            $handler = $this->requireHandler($operation);
+            $verified = match ($operation->action()) {
+                'content.replace' => $handler->verifyReplacementFromSnapshot($operation->target(), $change, $operation->snapshot()),
+                default => $noProof ? null : $handler->verify($operation->target(), $change),
+            };
         } catch (\Throwable $error) {
             $verified = null;
         }

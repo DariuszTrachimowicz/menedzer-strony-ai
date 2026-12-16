@@ -191,7 +191,7 @@ final class ContentResource
         if ($this->mode === 'create') {
             // Terminy sprawdzone przed zapisem: błędny identyfikator nie zostawia wpisu bez śladu w operacji.
             $terms = $this->resolveTerms((string) ($change['post_type'] ?? 'post'), $change, true);
-            $result = wp_insert_post(wp_slash($this->allowedPostFields($change)), true);
+            $result = $this->savePost($this->allowedPostFields($change));
             $this->assertWordPressResult($result, 'asm_content_create_failed');
             try {
                 $this->applyChangeMeta((int) $result, $change);
@@ -234,7 +234,7 @@ final class ContentResource
         $terms = array_key_exists('terms', $change) ? $this->resolveTerms((string) get_post_type($postId), $change, true) : array();
         $fields = $this->allowedPostFields($change);
         if ($fields) {
-            if (isset($fields['post_date']) && ! isset($fields['post_date_gmt'])) {
+            if (($fields['post_status'] ?? '') !== 'future' && isset($fields['post_date']) && ! isset($fields['post_date_gmt'])) {
                 $fields['post_date_gmt'] = get_gmt_from_date((string) $fields['post_date']);
             }
             // Bez edit_date WordPress kasuje datę szkicu: zaplanowany wpis publikował się od razu.
@@ -242,7 +242,7 @@ final class ContentResource
                 $fields['edit_date'] = true;
             }
             $fields['ID'] = $postId;
-            $result = wp_update_post(wp_slash($fields), true);
+            $result = $this->savePost($fields);
             $this->assertWordPressResult($result, 'asm_content_update_failed');
         } elseif (! get_post($postId)) {
             throw new OperationFailure('asm_resource_not_found', 'Nie znaleziono wpisu.');
@@ -254,20 +254,78 @@ final class ContentResource
         return null;
     }
 
-    /**
-     * WordPress sam zamienia publish na future przy dacie w przyszłości (i odwrotnie po jej upływie).
-     *
-     * @param mixed $value
-     */
+    /** WordPress zamienia future na publish, gdy do terminu pozostało mniej niż 60 sekund. */
+    private static function scheduleFields(array $fields): array
+    {
+        if (($fields['post_status'] ?? '') !== 'future') {
+            return $fields;
+        }
+        $utc = new \DateTimeZone('UTC');
+        $zone = wp_timezone();
+        $format = 'Y-m-d H:i:s';
+        $dates = array();
+        foreach (array('post_date' => $zone, 'post_date_gmt' => $utc) as $key => $tz) {
+            if (! array_key_exists($key, $fields)) {
+                continue;
+            }
+            $raw = is_string($fields[$key]) ? str_replace('T', ' ', $fields[$key]) : '';
+            $date = \DateTimeImmutable::createFromFormat('!' . $format, $raw, $tz);
+            if (! $date || $date->format($format) !== $raw) {
+                throw new OperationFailure('asm_invalid_schedule', 'Nieprawidłowa data publikacji. Użyj formatu RRRR-MM-DD GG:MM:SS.');
+            }
+            $dates[$key] = $date;
+        }
+        $when = $dates['post_date_gmt'] ?? $dates['post_date'] ?? null;
+        if (! $when || $when->getTimestamp() - time() < MINUTE_IN_SECONDS) {
+            throw new OperationFailure('asm_invalid_schedule', 'Podaj termin publikacji odległy o co najmniej minutę. Przygotuj nowy podgląd z późniejszą datą.');
+        }
+        $local = $when->setTimezone($zone)->format($format);
+        if (isset($dates['post_date']) && $dates['post_date']->format($format) !== $local) {
+            throw new OperationFailure('asm_invalid_schedule', 'Lokalna data publikacji i data UTC nie wskazują tego samego terminu.');
+        }
+        $fields['post_date'] = $local;
+        $fields['post_date_gmt'] = $when->setTimezone($utc)->format($format);
+        return $fields;
+    }
+
+    /** @return int|\WP_Error */
+    private function savePost(array $fields)
+    {
+        // Ponowna kontrola po podglądzie i rozwiązaniu terminów taksonomii.
+        $fields = self::scheduleFields($fields);
+        $scheduled = ($fields['post_status'] ?? '') === 'future';
+        if ($scheduled) {
+            // Także gdy w trakcie zapisu upłynie graniczna sekunda, nie publikuj przed terminem.
+            $guard = static function (array $data, array $postarr, array $raw) use ($fields): array {
+                if (($raw['post_status'] ?? '') === 'future'
+                    && (int) ($raw['ID'] ?? 0) === (int) ($fields['ID'] ?? 0)
+                    && ($data['post_status'] !== 'future' || $data['post_date_gmt'] !== $fields['post_date_gmt'])) {
+                    throw new OperationFailure('asm_invalid_schedule', 'WordPress zmienił termin lub status publikacji. Wybierz późniejszy termin.');
+                }
+                return $data;
+            };
+            add_filter('wp_insert_post_data', $guard, PHP_INT_MAX, 3);
+        }
+        try {
+            return $this->mode === 'create'
+                ? wp_insert_post(wp_slash($fields), true)
+                : wp_update_post(wp_slash($fields), true);
+        } finally {
+            if ($scheduled) {
+                remove_filter('wp_insert_post_data', $guard, PHP_INT_MAX);
+            }
+        }
+    }
+
+    /** @param mixed $value */
     public static function fieldMatches(object $post, string $key, $value): bool
     {
         // Slug ma własne reguły (pusty, wyliczany z tytułu, sufiks): porównanie dosłowne by je ominęło.
         if (($key !== 'post_name' && (string) $post->{$key} === (string) $value) || self::matchesAsSaved($post, $key, (string) $value)) {
             return true;
         }
-        $scheduling = array('publish', 'future');
-        return $key === 'post_status' && in_array((string) $value, $scheduling, true)
-            && in_array((string) $post->post_status, $scheduling, true);
+        // WordPress planuje publish z odległą datą. Nie traktuj wcześniejszej publikacji jako udanego planu.
+        return $key === 'post_status' && $value === 'publish' && $post->post_status === 'future';
     }
 
     /** Porównanie po normalizacji, którą wp_insert_post robi przy zapisie: slug, data, filtry pola, emoji. */
@@ -321,23 +379,35 @@ final class ContentResource
         }
         if ($this->mode === 'replace') {
             $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
-            $value = (string) $post->{$field};
-            $expected = (int) ($change['expected_occurrences'] ?? 1);
-            $new = (string) ($change['new'] ?? '');
-            // W tym samym żądaniu znamy pełną treść po podmianie: porównujemy całość, nie liczbę wystąpień.
             $done = $this->replaced[$postId . '|' . md5(serialize($change))] ?? null;
-            if ($done !== null) {
-                return self::matchesAsSaved($post, $field, $done);
-            }
-            if ($new === '') {
-                // shortcut: bez kopii sprzed zmiany sprawdzamy brak old; usunięcie, które na styku składa nowe old, da fałszywe failed.
-                $old = (string) ($change['old'] ?? '');
-                return $old !== '' && ! str_contains($value, $old);
-            }
-            return substr_count($value, $new) >= $expected;
+            return $done === null ? null : self::matchesAsSaved($post, $field, $done);
         }
 
         return $this->changeVerdict($post, $change);
+    }
+
+    /** Po przerwaniu żądania dowodem jest całe pole z kopii, nie liczba wystąpień nowego fragmentu. */
+    public function verifyReplacementFromSnapshot(array $target, array $change, array $snapshot): ?bool
+    {
+        $id = (int) ($target['id'] ?? 0);
+        $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
+        $before = $snapshot['post'][$field] ?? null;
+        if ($id <= 0 || (int) ($snapshot['post']['ID'] ?? 0) !== $id || ! is_string($before)) {
+            return null;
+        }
+        $expected = self::replacement($before, $change);
+        if ($expected === $before) {
+            return null;
+        }
+        clean_post_cache($id);
+        $post = get_post($id);
+        if (! $post) {
+            return null;
+        }
+        if ((string) $post->{$field} === $before) {
+            return false;
+        }
+        return self::matchesAsSaved($post, $field, $expected) ? true : null;
     }
 
     /**
@@ -368,7 +438,8 @@ final class ContentResource
         if ($slug === '') {
             $slug = (string) sanitize_title((string) $post->post_title, (string) $post->ID);
         }
-        if ($slug === '' || preg_match('/^(.+)-(\d+)$/D', (string) $post->post_name, $parts) !== 1) {
+        if (in_array($post->post_status, array('draft', 'pending', 'auto-draft'), true)
+            || $slug === '' || preg_match('/^(.+)-([2-9]|[1-9][0-9]+)$/D', (string) $post->post_name, $parts) !== 1) {
             return false;
         }
         // Długi slug WordPress skraca tak, żeby z sufiksem mieścił się w 200 znakach.
@@ -503,6 +574,7 @@ final class ContentResource
      */
     private function assertSupportedChange(array $change): void
     {
+        self::scheduleFields($change);
         // Załącznik ma własne akcje media.* (usunięcie wpisu-załącznika kasuje plik z dysku), rewizje tworzy sam WordPress.
         if (array_key_exists('post_type', $change)) {
             $type = $change['post_type'];
@@ -721,6 +793,14 @@ final class ContentResource
         }
         $field = $this->fieldName((string) ($change['field'] ?? 'post_content'));
         $content = (string) $post->{$field};
+        $result = self::replacement($content, $change);
+        $update = array('ID' => $postId, $field => $result);
+        $this->assertWordPressResult(wp_update_post(wp_slash($update), true), 'asm_content_update_failed');
+        $this->replaced[$postId . '|' . md5(serialize($change))] = $result;
+    }
+
+    private static function replacement(string $content, array $change): string
+    {
         if (! empty($change['content_hash']) && ! hash_equals((string) $change['content_hash'], hash('sha256', $content))) {
             throw new OperationFailure('asm_conflict', 'Treść zmieniła się od czasu podglądu.');
         }
@@ -733,9 +813,7 @@ final class ContentResource
         if ($result instanceof \WP_Error) {
             throw new OperationFailure($result->get_error_code(), $result->get_error_message());
         }
-        $update = array('ID' => $postId, $field => $result);
-        $this->assertWordPressResult(wp_update_post(wp_slash($update), true), 'asm_content_update_failed');
-        $this->replaced[$postId . '|' . md5(serialize($change))] = $result;
+        return $result;
     }
 
     private function fieldName(string $field): string

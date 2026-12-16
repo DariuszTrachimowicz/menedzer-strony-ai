@@ -106,7 +106,7 @@ unlink($existingFile);
 wp_delete_post($parentPost, true);
 
 // Z-01: klon z tym samym identyfikatorem instalacji, ale innym adresem, nie jest właścicielem kopii produkcji.
-$sharedRoot = dirname(ABSPATH) . '/asm-test-wspolny-' . bin2hex(random_bytes(4));
+$sharedRoot = sys_get_temp_dir() . '/asm-test-wspolny-' . bin2hex(random_bytes(4));
 $installId = (string) get_option('asm_mcp_install_id');
 $production = new ASM\Storage\PrivateStorage($sharedRoot, ABSPATH);
 $production->store('op-produkcji', 'files/kopia.txt', 'kopia produkcji');

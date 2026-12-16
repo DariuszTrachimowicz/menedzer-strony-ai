@@ -135,14 +135,17 @@ $check($update->verify($target, array('post_name' => 'zupelnie-inny')) === false
 foreach ($change as $field => $value) {
     $check(ContentResource::fieldMatches($post, $field, $value), "P-06: fieldMatches dla $field (kontrola w zakresach ograniczonych)");
 }
-$published = wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Zajęty slug', 'post_name' => 'zajety-slug'));
+$takenSlug = 'zajety-slug-' . bin2hex(random_bytes(5));
+$published = wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Zajęty slug', 'post_name' => $takenSlug));
 $second = wp_insert_post(array('post_status' => 'publish', 'post_title' => 'Drugi wpis'));
-$check($run($update, array('type' => 'posts', 'id' => $second), array('post_name' => 'zajety-slug')) === true && get_post($second)->post_name === 'zajety-slug-2', 'P-06: zajęty slug z sufiksem to verified');
+$check($run($update, array('type' => 'posts', 'id' => $second), array('post_name' => $takenSlug)) === true && get_post($second)->post_name === $takenSlug . '-2', 'P-06: zajęty slug z sufiksem to verified');
 $suffixed = clone get_post($second);
 $suffixed->post_name = 'wolny-slug-testowy-2';
 $check(! ContentResource::fieldMatches($suffixed, 'post_name', 'wolny-slug-testowy'), '2.10.1: sufiks liczbowy przy wolnym slugu to failed');
-$suffixed->post_name = 'zajety-slug-9';
-$check(! ContentResource::fieldMatches($suffixed, 'post_name', 'zajety-slug'), '2.10.1: inny sufiks niż nadany przez WordPress to failed');
+$suffixed->post_name = $takenSlug . '-9';
+$check(! ContentResource::fieldMatches($suffixed, 'post_name', $takenSlug), '2.10.1: inny sufiks niż nadany przez WordPress to failed');
+wp_delete_post($second, true);
+wp_delete_post($published, true);
 
 $commentUpdate = new CommentResource('update');
 $commentId = wp_insert_comment(array('comment_post_ID' => $postId, 'comment_content' => 'Stara treść', 'comment_approved' => 1));

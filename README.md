@@ -1,6 +1,8 @@
-# Menedżer Strony AI 2.10.2
+# Menedżer Strony AI 2.10.3
 
 Wtyczka udostępnia kontrolowane API do odczytu i zarządzania instalacją WordPressa. Każda zmiana przechodzi przez etapy preview, execute i verify. Rollback jest dostępny dla części akcji: tworzenia i edycji treści, opcji oraz zapisu plików.
+
+Przy planowaniu wpisu (`post_status=future`) podaj datę publikacji. W chwili wykonania musi pozostać co najmniej 60 sekund. W razie odmowy przygotuj nowy podgląd z późniejszą datą. Po przerwaniu `content.replace` sprawdź stan operacji i przeczytaj wpis przed ponowieniem zmiany.
 
 ## Najważniejsze możliwości
 
